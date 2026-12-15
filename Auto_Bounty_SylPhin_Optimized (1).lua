@@ -1,138 +1,3 @@
-getgenv().Config = {
-    ConfigVersion = 2,
-    Language = "English",
-    SelectTeam = "Pirates",
-    ServerRegion = "Singapore",
-    SpectateTarget = false,
-
-    -- Bật PvP & hỗ trợ giao tranh tối đa
-    AutoBounty = true,
-    AutoEnablePVP = true,
-    AutoHaki = true,
-    AutoKen = true,
-    AutoSoru = true,
-    AutoV3 = true,
-    AutoV4 = true,
-    AutoFlee = true,
-    AutoFleeHP = 45,
-    AutoPortal = true,
-    GravityTP = true,
-    WaterWalk = true,
-
-    -- Tối ưu FPS cấp engine & tắt Particle/Beam/Shadow an toàn (không chặn Effect/Hitbox)
-    FPSBoost = true,
-    AutoLoadConfig = false, -- Không để file config cũ đè lên bảng này
-    AutoSaveConfig = false, -- Tránh ghi file mỗi 30s gây khựng giữa lúc combo
-    WebhookEnabled = true,
-    WebhookUrl = "", -- Để trống mặc định để bảo mật khi phát hành raw công khai
-    ESP = false,
-
-    -- Vũ khí & đánh thường
-    HoldWeapon = "Melee",
-    FastAttack = true,
-    FruitM1 = false, -- Đổi thành true nếu bạn dùng trái đánh thường như Kitsune hoặc Dragon
-    Dragonstorm = false,
-    VoidFruitM1 = false,
-
-    -- Thứ tự xả combo chuẩn theo vòng xoay: Melee -> Sword -> Blox Fruit -> Gun
-    MeleeSkills = {
-        "Z",
-        "X",
-        "C",
-    },
-
-    SwordSkills = {
-        "Z",
-        "X",
-    },
-
-    FruitSkills = {
-        "Z",
-        "X",
-        "C",
-        "V",
-    },
-
-    GunSkills = {
-        "Z",
-        "X",
-    },
-
-    -- Tự né các chiêu khống chế / dồn sát thương meta
-    DodgeSkills = {
-        "CursedDualKatana.X",
-        "CursedDualKatana.Z",
-        "Door.X",
-        "Ghoul.Grab",
-        "Ghoul.Tentacle",
-        "Kitsune.C",
-        "Kitsune.ZTransformed",
-        "Portal.XInit",
-        "SoulGuitar.XChargeUp",
-        "SoulGuitar.Z",
-        "TrueTripleKatana.Skill2",
-    },
-
-    -- Thời gian giữ phím (giữ chính xác từng phần trăm giây, ví dụ Melee C = 0.35s)
-    Hold = {
-        Melee = {
-            Z = 0.1,
-            X = 0.1,
-            C = 0.35,
-            V = 0.1,
-            F = 0.1,
-        },
-        Sword = {
-            Z = 0.1,
-            X = 0.1,
-            C = 0.1,
-            V = 0.1,
-            F = 0.1,
-        },
-        ["Blox Fruit"] = {
-            Z = 0.1,
-            X = 0.1,
-            C = 0.1,
-            V = 0.1,
-            F = 0.1,
-        },
-        Gun = {
-            Z = 0.1,
-            X = 0.1,
-            C = 0.1,
-            V = 0.1,
-            F = 0.1,
-        },
-    },
-
-    V4Only = {
-        Melee = false,
-        Sword = false,
-        ["Blox Fruit"] = false,
-        Gun = false,
-    },
-
-    -- Lọc mục tiêu & chuyển server thông minh
-    HopBountyRange = "> 3M",
-    HopPlayerRange = "1-12",
-    LockTime = 75,
-    MaxStaySeconds = 300,
-
-    SkipFruits = {
-        "Buddha-Buddha",
-        "Dragon-Dragon",
-        "Kitsune-Kitsune",
-        "Leopard-Leopard",
-        "Yeti-Yeti",
-    },
-
-    SkipRace = {
-        "Shark",
-    },
-
-    SkipRaceV4 = true,
-}
-
 ----- SylPhin (Optimized Edition)
 while true do
     task.wait(0.1)
@@ -637,7 +502,8 @@ local Stay = {
 }
 
 -- ═══════════════════════════════════════════════════════════════
--- SAFE ENGINE FPS BOOST (KHÔNG HOOK DUMMY_FX, KHÔNG RÒ RỈ SIGNAL RAM)
+-- ULTRA VISUAL-ONLY FPS BOOST (ẨN SẠCH MESH CHIÊU, GIỮ 100% HITBOX, 0 LEAK)
+-- Không hook ReplicatedStorage.Effect, không Destroy hay đổi Size/CFrame hitbox
 -- ═══════════════════════════════════════════════════════════════
 do
     local Boost = {
@@ -652,7 +518,7 @@ do
     }
     Stay.Performance = Boost
 
-    -- Tắt rung camera từ gốc (CameraShaker + Humanoid.CameraOffset có Disconnect sạch khi respawn/tắt)
+    -- 1. Tắt rung camera từ gốc (CameraShaker + Humanoid.CameraOffset có Disconnect sạch)
     do
         local ok, shaker = pcall(function()
             return require(ReplicatedStorage:WaitForChild("Util"):WaitForChild("CameraShaker"))
@@ -706,7 +572,8 @@ do
         Explosion = true,
         PointLight = true,
         SpotLight = true,
-        SurfaceLight = true
+        SurfaceLight = true,
+        Highlight = true
     }
 
     local PART_CLASSES = {
@@ -719,7 +586,23 @@ do
         SpawnLocation = true,
         Seat = true,
         VehicleSeat = true,
-        IntersectOperation = true
+        IntersectOperation = true,
+        NegateOperation = true
+    }
+
+    local DECAL_CLASSES = {
+        Decal = true,
+        Texture = true
+    }
+
+    local MESH_CLASSES = {
+        SpecialMesh = true,
+        FileMesh = true
+    }
+
+    local FX_GUI_CLASSES = {
+        BillboardGui = true,
+        SurfaceGui = true
     }
 
     local ORIGIN_PROTECTED_NAMES = {
@@ -729,6 +612,34 @@ do
         EnemySpawns = true,
         PlayerSpawns = true
     }
+
+    local WORKSPACE_ENTITY_NAMES = {
+        Characters = true,
+        Enemies = true,
+        NPCs = true,
+        Boats = true,
+        SeaBeasts = true
+    }
+
+    local WORKSPACE_PROTECTED_NAMES = {
+        RJRBountyTweenPart = true,
+        ESP_Highlight = true,
+        ChestModels = true
+    }
+
+    local TRACKED_CLASSES = {}
+    for k in pairs(VFX_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(PART_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(DECAL_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(MESH_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(FX_GUI_CLASSES) do TRACKED_CLASSES[k] = true end
+
+    local DeferredQueue = {}
+    local DeferredScheduled = false
+    local ActiveFXObjects = {}
+    local ActiveFXExpire = {}
+    local ActiveFXSeen = setmetatable({}, { __mode = "k" })
+    local MAX_ACTIVE_FX = 320
 
     local function TrackBoostConn(conn)
         if conn then
@@ -775,6 +686,12 @@ do
             obj.LightEmission = 0
         elseif cls == "Explosion" then
             obj.Visible = false
+        elseif cls == "Highlight" then
+            if obj.Name ~= "ESP_Highlight" then
+                obj.Enabled = false
+                obj.FillTransparency = 1
+                obj.OutlineTransparency = 1
+            end
         elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
             obj.Enabled = false
             obj.Brightness = 0
@@ -785,12 +702,92 @@ do
     end
 
     local function DisableVFX(obj)
+        if obj.ClassName == "Highlight" and obj.Name == "ESP_Highlight" then return end
         pcall(DisableVFXInner, obj)
     end
 
     local function DisableShadow(obj)
         if obj.CastShadow then
             pcall(function() obj.CastShadow = false end)
+        end
+    end
+
+    -- Chỉ ẩn hiển thị (Transparency + LocalTransparencyModifier = 1), KHÔNG đổi Size/CFrame/CanTouch/CanQuery để giữ 100% hitbox
+    local function HideSkillVisualInner(obj)
+        local cls = obj.ClassName
+        if PART_CLASSES[cls] then
+            if obj.Name == "RJRBountyTweenPart" then return end
+            if obj.CastShadow then obj.CastShadow = false end
+            if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
+            if obj.LocalTransparencyModifier < 1 then
+                obj.LocalTransparencyModifier = 1
+            end
+            if obj.Transparency < 1 then
+                obj.Transparency = 1
+            end
+            if cls == "MeshPart" and obj.TextureID ~= "" then
+                obj.TextureID = ""
+            end
+        elseif DECAL_CLASSES[cls] then
+            if obj.Transparency < 1 then obj.Transparency = 1 end
+            if obj.Texture ~= "" then obj.Texture = "" end
+        elseif MESH_CLASSES[cls] then
+            if obj.TextureId ~= "" then obj.TextureId = "" end
+        elseif FX_GUI_CLASSES[cls] then
+            if obj.Name ~= "AxiomTag" and obj.Enabled then
+                obj.Enabled = false
+            end
+        elseif VFX_CLASSES[cls] then
+            if not (cls == "Highlight" and obj.Name == "ESP_Highlight") then
+                DisableVFXInner(obj)
+            end
+        end
+    end
+
+    local function EnqueueActiveFX(obj)
+        if ActiveFXSeen[obj] then return end
+        local cls = obj.ClassName
+        -- Chỉ cần theo dõi ngắn hạn các đối tượng có thể bị script chiêu bật lại sau task.wait()
+        if not (PART_CLASSES[cls] or DECAL_CLASSES[cls] or cls == "Beam" or cls == "Highlight" or FX_GUI_CLASSES[cls]) then
+            return
+        end
+        ActiveFXSeen[obj] = true
+        local n = #ActiveFXObjects
+        if n >= MAX_ACTIVE_FX then
+            local evicted = ActiveFXObjects[1]
+            if evicted then ActiveFXSeen[evicted] = nil end
+            ActiveFXObjects[1] = obj
+            ActiveFXExpire[1] = os.clock() + 2.5
+        else
+            ActiveFXObjects[n + 1] = obj
+            ActiveFXExpire[n + 1] = os.clock() + 2.5
+        end
+    end
+
+    local function FlushDeferredQueue()
+        DeferredScheduled = false
+        if not Boost.Enabled then
+            table.clear(DeferredQueue)
+            return
+        end
+        for i = 1, #DeferredQueue do
+            local obj = DeferredQueue[i]
+            DeferredQueue[i] = nil
+            if obj and obj.Parent then
+                pcall(HideSkillVisualInner, obj)
+            end
+        end
+    end
+
+    local function HideSkillVisual(obj, trackDelayed)
+        pcall(HideSkillVisualInner, obj)
+        if trackDelayed then
+            DeferredQueue[#DeferredQueue + 1] = obj
+            if not DeferredScheduled then
+                DeferredScheduled = true
+                task.defer(FlushDeferredQueue)
+            end
+            EnqueueActiveFX(obj)
         end
     end
 
@@ -831,13 +828,77 @@ do
 
     local Cache = {}
     local function RefreshCache()
-        local origin = Workspace:FindFirstChild("_WorldOrigin")
         Cache.Map = Workspace:FindFirstChild("Map")
-        Cache.Origin = origin
+        Cache.Origin = Workspace:FindFirstChild("_WorldOrigin")
         Cache.Characters = Workspace:FindFirstChild("Characters")
         Cache.Enemies = Workspace:FindFirstChild("Enemies")
         Cache.NPCs = Workspace:FindFirstChild("NPCs")
         Cache.Boats = Workspace:FindFirstChild("Boats")
+        Cache.SeaBeasts = Workspace:FindFirstChild("SeaBeasts")
+        Cache.Cam = Workspace.CurrentCamera
+    end
+
+    -- Phân loại vùng siêu nhanh O(depth): bỏ qua hoàn toàn Map, bảo vệ SafeZones/VArena/Fruit/Character
+    local function ClassifyZone(obj)
+        local map = Cache.Map
+        if not map or not map.Parent then
+            map = Workspace:FindFirstChild("Map")
+            Cache.Map = map
+        end
+        local origin = Cache.Origin
+        if not origin or not origin.Parent then
+            origin = Workspace:FindFirstChild("_WorldOrigin")
+            Cache.Origin = origin
+        end
+        local cam = Workspace.CurrentCamera
+
+        local top = obj
+        local p = obj.Parent
+        while p and p ~= Workspace do
+            if p == map then return "map" end
+            if p == origin then
+                if ORIGIN_PROTECTED_NAMES[top.Name] then
+                    return "protected"
+                end
+                return "fx"
+            end
+            if p == cam then return "fx" end
+            if WORKSPACE_ENTITY_NAMES[p.Name] and p.Parent == Workspace then
+                return "entity"
+            end
+            top = p
+            p = p.Parent
+        end
+
+        if p ~= Workspace then
+            return "protected"
+        end
+        if top == map then return "map" end
+        if top == origin then return "protected" end
+        if top == cam then return "fx" end
+
+        local topName = top.Name
+        if WORKSPACE_ENTITY_NAMES[topName] then return "entity" end
+        if WORKSPACE_PROTECTED_NAMES[topName] then return "protected" end
+
+        local topCls = top.ClassName
+        if topCls == "Terrain" or topCls == "Tool" or top:IsA("Tool") then
+            return "protected"
+        end
+        if topName:find("Fruit", 1, true) or topName:find("Chest", 1, true) then
+            return "protected"
+        end
+        if topCls == "Model" then
+            if top == LocalPlayer.Character or Players:GetPlayerFromCharacter(top) then
+                return "entity"
+            end
+            if top:FindFirstChildOfClass("Humanoid")
+                or top:FindFirstChildOfClass("VehicleSeat")
+                or top:FindFirstChildOfClass("Seat") then
+                return "entity"
+            end
+        end
+        return "fx"
     end
 
     local function SweepLighting(lighting)
@@ -846,23 +907,52 @@ do
         end
     end
 
-    -- Chỉ tắt Particle/Beam/Trail/Light trong ReplicatedStorage.Effect, KHÔNG hook module Effect và KHÔNG ẩn Part hitbox
+    -- Chỉ tắt VFX hạt/tia sáng trong template ReplicatedStorage (Effect & FX), KHÔNG hook module Effect
     local function SweepEffectTemplates(self, runId, budget)
-        local root = ReplicatedStorage:FindFirstChild("Effect")
-        if not root then return end
-        local t0 = os.clock()
-        local list = root:GetDescendants()
-        for i = 1, #list do
-            if not self.Enabled or self.RunId ~= runId then return end
-            local obj = list[i]
-            if obj and obj.Parent and VFX_CLASSES[obj.ClassName] then
-                DisableVFX(obj)
-            end
-            if i % 160 == 0 and os.clock() - t0 >= budget then
-                task.wait()
-                t0 = os.clock()
+        for _, folderName in ipairs({ "Effect", "FX" }) do
+            local root = ReplicatedStorage:FindFirstChild(folderName)
+            if root then
+                local t0 = os.clock()
+                local list = root:GetDescendants()
+                for i = 1, #list do
+                    if not self.Enabled or self.RunId ~= runId then return end
+                    local obj = list[i]
+                    if obj and obj.Parent and VFX_CLASSES[obj.ClassName] then
+                        DisableVFX(obj)
+                    end
+                    if i % 160 == 0 and os.clock() - t0 >= budget then
+                        task.wait()
+                        t0 = os.clock()
+                    end
+                end
             end
         end
+    end
+
+    function Boost:StartActiveFXGuard(runId)
+        task.spawn(function()
+            while self.Enabled and self.RunId == runId do
+                task.wait(0.12)
+                if not self.Enabled or self.RunId ~= runId then break end
+                local now = os.clock()
+                local i = 1
+                while i <= #ActiveFXObjects do
+                    local obj = ActiveFXObjects[i]
+                    local exp = ActiveFXExpire[i]
+                    if not obj or not obj.Parent or not exp or now >= exp then
+                        if obj then ActiveFXSeen[obj] = nil end
+                        local last = #ActiveFXObjects
+                        ActiveFXObjects[i] = ActiveFXObjects[last]
+                        ActiveFXExpire[i] = ActiveFXExpire[last]
+                        ActiveFXObjects[last] = nil
+                        ActiveFXExpire[last] = nil
+                    else
+                        pcall(HideSkillVisualInner, obj)
+                        i += 1
+                    end
+                end
+            end
+        end)
     end
 
     function Boost:RunInitialSweep(runId)
@@ -874,6 +964,7 @@ do
             SweepLighting(self.Lighting)
             SweepEffectTemplates(self, runId, budget)
 
+            -- 1. Ẩn toàn bộ Mesh/Part/Decal/VFX chiêu đang tồn tại trong _WorldOrigin (trừ vùng bảo vệ)
             local origin = Cache.Origin
             if origin and origin.Parent then
                 for _, child in ipairs(origin:GetChildren()) do
@@ -884,15 +975,10 @@ do
                         for i = 1, #list do
                             if not self.Enabled or self.RunId ~= runId then return end
                             local obj = list[i]
-                            if obj and obj.Parent then
-                                local cls = obj.ClassName
-                                if VFX_CLASSES[cls] then
-                                    DisableVFX(obj)
-                                elseif PART_CLASSES[cls] then
-                                    DisableShadow(obj)
-                                end
+                            if obj and obj.Parent and TRACKED_CLASSES[obj.ClassName] then
+                                HideSkillVisual(obj, false)
                             end
-                            if i % 160 == 0 and os.clock() - t0 >= budget then
+                            if i % 140 == 0 and os.clock() - t0 >= budget then
                                 task.wait()
                                 t0 = os.clock()
                             end
@@ -901,7 +987,8 @@ do
                 end
             end
 
-            for _, folder in ipairs({ Cache.Characters, Cache.Enemies, Cache.NPCs, Cache.Boats }) do
+            -- 2. Tắt VFX/Highlight/Shadow trên nhân vật, quái, NPC, thuyền (giữ nguyên hình dáng nhân vật)
+            for _, folder in ipairs({ Cache.Characters, Cache.Enemies, Cache.NPCs, Cache.Boats, Cache.SeaBeasts }) do
                 if folder and folder.Parent then
                     local list = folder:GetDescendants()
                     for i = 1, #list do
@@ -922,6 +1009,26 @@ do
                     end
                 end
             end
+
+            -- 3. Ẩn hiệu ứng Mesh/VFX lẻ trên CurrentCamera và ngoài Workspace (bỏ qua Map & Entity)
+            for _, top in ipairs(Workspace:GetChildren()) do
+                if not self.Enabled or self.RunId ~= runId then return end
+                if top ~= Cache.Map and top ~= origin and ClassifyZone(top) == "fx" then
+                    local list = top:GetDescendants()
+                    list[#list + 1] = top
+                    for i = 1, #list do
+                        if not self.Enabled or self.RunId ~= runId then return end
+                        local obj = list[i]
+                        if obj and obj.Parent and TRACKED_CLASSES[obj.ClassName] then
+                            HideSkillVisual(obj, false)
+                        end
+                        if i % 140 == 0 and os.clock() - t0 >= budget then
+                            task.wait()
+                            t0 = os.clock()
+                        end
+                    end
+                end
+            end
         end)
     end
 
@@ -933,6 +1040,11 @@ do
 
         ClearBoostConns()
         table.clear(BoundPostEffects)
+        table.clear(DeferredQueue)
+        table.clear(ActiveFXObjects)
+        table.clear(ActiveFXExpire)
+        table.clear(ActiveFXSeen)
+        DeferredScheduled = false
 
         if value then
             if type(setfflag) == "function" then
@@ -975,24 +1087,33 @@ do
 
             RefreshCache()
             self:RunInitialSweep(self.RunId)
+            self:StartActiveFXGuard(self.RunId)
 
-            -- Lọc siêu nhanh O(1) theo ClassName, không gắn GetPropertyChangedSignal("Transparency"), không chạm Map
+            -- Chặn tức thì mọi Mesh/Part/Decal/Beam/Particle chiêu vừa spawn (0 listener trên từng Part, 0 đụng Map)
             TrackBoostConn(Workspace.DescendantAdded:Connect(function(obj)
                 if not self.Enabled then return end
                 local cls = obj.ClassName
-                if VFX_CLASSES[cls] then
-                    DisableVFX(obj)
+                if not TRACKED_CLASSES[cls] then return end
+                if obj.Name == "RJRBountyTweenPart" or (cls == "Highlight" and obj.Name == "ESP_Highlight") then
                     return
                 end
-                if PART_CLASSES[cls] then
-                    if obj.Name == "RJRBountyTweenPart" then return end
-                    local map = Cache.Map
-                    if not map or not map.Parent then
-                        Cache.Map = Workspace:FindFirstChild("Map")
-                        map = Cache.Map
+
+                local zone = ClassifyZone(obj)
+                if zone == "map" or zone == "protected" then
+                    return
+                end
+
+                if zone == "fx" then
+                    HideSkillVisual(obj, true)
+                    return
+                end
+
+                if zone == "entity" then
+                    if VFX_CLASSES[cls] then
+                        DisableVFX(obj)
+                    elseif PART_CLASSES[cls] then
+                        DisableShadow(obj)
                     end
-                    if map and obj:IsDescendantOf(map) then return end
-                    DisableShadow(obj)
                 end
             end))
 
@@ -1009,7 +1130,6 @@ do
         end
     end
 end
-
 -- ═══════════════════════════════════════════════════════════════
 -- AIM SYSTEM & SMART EMA VELOCITY PREDICTION
 -- ═══════════════════════════════════════════════════════════════
@@ -6655,7 +6775,7 @@ end
 -- AUTO RE-EXECUTE (DEFAULT TELEPORT & SEA TRAVEL PERSISTENCE)
 -- ═══════════════════════════════════════════════════════════════
 do
-    local RAW_SCRIPT_URL = "DÁN_LINK_RAW_CỦA_BẠN_VÀO_ĐÂY"
+    local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/ThienbaoSylphin/SylPhin/refs/heads/main/Auto_Bounty_SylPhin_Optimized%20(1).lua"
     local ReExecuteQueued = false
 
     local function ResolveQueueOnTeleport()
