@@ -3283,19 +3283,10 @@ do
                 return math.clamp(math.min((vp.X - 24) / 484, (vp.Y - 78) / 404), 0.52, 1)
             end
 
-            local panelOpen = not isMobileUI
+            local panelOpen = false
             local panelAnimToken = 0
-
-            if isMobileUI then
-                panel.Visible = false
-                panelScale.Scale = GetPanelTargetScale()
-            else
-                local targetS = GetPanelTargetScale()
-                panelScale.Scale = targetS * 0.92
-                TweenService:Create(panelScale, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-                    Scale = targetS
-                }):Play()
-            end
+            panel.Visible = false
+            panelScale.Scale = GetPanelTargetScale()
 
             local function BindViewportScale()
                 local cam = Workspace.CurrentCamera
@@ -4056,6 +4047,21 @@ do
                     end
                     local earnedNow = GetEarnedBounty()
                     local mainPanel = InfoPanel and InfoPanel:FindFirstChild("Main")
+                    if mainPanel and not mainPanel:GetAttribute("InstantSyncBound") then
+                        mainPanel:SetAttribute("InstantSyncBound", true)
+                        mainPanel:GetPropertyChangedSignal("Visible"):Connect(function()
+                            if not mainPanel.Visible or not InfoLabels then return end
+                            local curNow = GetMyBounty()
+                            local earnNow = GetEarnedBounty()
+                            SetLabelText(InfoLabels["Bounty"], curNow and FormatNumber(curNow) or "-")
+                            SetLabelText(InfoLabels["Runtime"], FormatRunTime(tick() - SessionStartTick))
+                            SetLabelText(InfoLabels["Kills"], tostring(WebhookSessionKills))
+                            SetLabelText(EarnedLabel, "+" .. FormatNumber(earnNow))
+                            if PopEarnedEffect then PopEarnedEffect(earnNow) end
+                            if UpdateChart then UpdateChart(earnNow) end
+                            if UpdateTargetRows then UpdateTargetRows() end
+                        end)
+                    end
                     if not mainPanel or mainPanel.Visible then
                         SetLabelText(InfoLabels["Bounty"], current and FormatNumber(current) or "-")
                         SetLabelText(InfoLabels["Runtime"], FormatRunTime(tick() - SessionStartTick))
