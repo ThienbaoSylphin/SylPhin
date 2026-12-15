@@ -1471,7 +1471,7 @@ local LocalCharCache = {
 
 local function SyncLocalCharCache()
     local char = LocalPlayer.Character
-    if not char then
+    if not char or not char.Parent then
         LocalCharCache.Char = nil
         LocalCharCache.HRP = nil
         LocalCharCache.Hum = nil
@@ -1502,7 +1502,7 @@ end
 
 local function GetCachedInCombatUI()
     local ui = LocalCharCache.CombatUI
-    if ui and ui.Parent then
+    if ui and ui:IsDescendantOf(LocalPlayer) then
         return ui
     end
     local now = os.clock()
@@ -1588,27 +1588,19 @@ local function EquipTool(tool)
     return tool.Parent == char
 end
 
-local WeaponToolCache = {}
-
 local function FindWeaponTool(weaponTip)
     local char = LocalPlayer.Character
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    local cached = WeaponToolCache[weaponTip]
-    if cached and (cached.Parent == char or (backpack and cached.Parent == backpack)) and cached.ToolTip == weaponTip then
-        return cached
-    end
     if char then
         for _, item in ipairs(char:GetChildren()) do
             if item:IsA("Tool") and item.ToolTip == weaponTip then
-                WeaponToolCache[weaponTip] = item
                 return item
             end
         end
     end
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
     if backpack then
         for _, item in ipairs(backpack:GetChildren()) do
             if item:IsA("Tool") and item.ToolTip == weaponTip then
-                WeaponToolCache[weaponTip] = item
                 return item
             end
         end
@@ -1662,7 +1654,7 @@ local LiveSafeZonesAt = 0
 
 local function GetLiveSafeZones()
     local now = os.clock()
-    if LiveSafeZonesFolder and LiveSafeZonesFolder.Parent and (now - LiveSafeZonesAt) < 5.0 then
+    if LiveSafeZonesFolder and LiveSafeZonesFolder:IsDescendantOf(Workspace) and (now - LiveSafeZonesAt) < 5.0 then
         return LiveSafeZonesCache
     end
     LiveSafeZonesAt = now
@@ -2099,20 +2091,18 @@ local function InstallGameMouseHook()
         local oldIndex = gmt.__index
         if type(oldIndex) == "function" then
             gmt.__index = newcclosure(function(self, key)
-                if self == mouse then
-                    local targetPos = Aim.Position
-                    if targetPos and not isCaller() then
-                        if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
-                        if key == "Target" then return Aim.Part end
-                        local cam = Workspace.CurrentCamera
-                        local camPos = cam and cam.CFrame.Position or nil
-                        if camPos then
-                            local dir = targetPos - camPos
-                            if dir.Magnitude > 0.001 then
-                                if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
-                                if key == "Origin" then return CFrame.new(camPos) end
-                                if key == "Direction" then return dir.Unit end
-                            end
+                local targetPos = Aim.Position
+                if targetPos and self == mouse and not isCaller() then
+                    if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
+                    if key == "Target" then return Aim.Part end
+                    local cam = Workspace.CurrentCamera
+                    local camPos = cam and cam.CFrame.Position or nil
+                    if camPos then
+                        local dir = targetPos - camPos
+                        if dir.Magnitude > 0.001 then
+                            if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
+                            if key == "Origin" then return CFrame.new(camPos) end
+                            if key == "Direction" then return dir.Unit end
                         end
                     end
                 end
@@ -2120,20 +2110,18 @@ local function InstallGameMouseHook()
             end)
         else
             gmt.__index = newcclosure(function(self, key)
-                if self == mouse then
-                    local targetPos = Aim.Position
-                    if targetPos and not isCaller() then
-                        if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
-                        if key == "Target" then return Aim.Part end
-                        local cam = Workspace.CurrentCamera
-                        local camPos = cam and cam.CFrame.Position or nil
-                        if camPos then
-                            local dir = targetPos - camPos
-                            if dir.Magnitude > 0.001 then
-                                if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
-                                if key == "Origin" then return CFrame.new(camPos) end
-                                if key == "Direction" then return dir.Unit end
-                            end
+                local targetPos = Aim.Position
+                if targetPos and self == mouse and not isCaller() then
+                    if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
+                    if key == "Target" then return Aim.Part end
+                    local cam = Workspace.CurrentCamera
+                    local camPos = cam and cam.CFrame.Position or nil
+                    if camPos then
+                        local dir = targetPos - camPos
+                        if dir.Magnitude > 0.001 then
+                            if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
+                            if key == "Origin" then return CFrame.new(camPos) end
+                            if key == "Direction" then return dir.Unit end
                         end
                     end
                 end
@@ -2273,14 +2261,16 @@ do
     local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
     local oldNamecall
     local function namecallHook(self, ...)
-        if select("#", ...) == 1 and typeof((...)) == "Vector3" and not isCaller() and getnamecallmethod() == "FireServer" and self.Name == "RemoteEvent" then
-            SkillSend.Seen = SkillSend.Seen + 1
-            local now = os.clock()
-            local last = SkillSend.Last[self]
-            if last and now - last < SkillSend.Interval then
-                return nil
+        if select("#", ...) == 1 and typeof((...)) == "Vector3" then
+            if not isCaller() and getnamecallmethod() == "FireServer" and tostring(self) == "RemoteEvent" then
+                SkillSend.Seen = SkillSend.Seen + 1
+                local now = os.clock()
+                local last = SkillSend.Last[self]
+                if last and now - last < SkillSend.Interval then
+                    return nil
+                end
+                SkillSend.Last[self] = now
             end
-            SkillSend.Last[self] = now
         end
         return oldNamecall(self, ...)
     end
@@ -5579,29 +5569,14 @@ do
     local EMPTY_SKILL_LIST = {}
     local ZERO_CLICK_VEC = Vector2.new(0, 0)
 
-    local CachedSkillUI = nil
-    local CachedSkillUICheckAt = 0
-    local SkillHolderMemo = setmetatable({}, { __mode = "k" })
     local PortalToolMemo = setmetatable({}, { __mode = "k" })
     local PortalPlayerCached = false
     local PortalPlayerCheckAt = 0
-    local PortalFilteredCache = {}
-    local PortalFilteredSrc = nil
-    local PortalFilteredLen = -1
 
     local function GetSkillUI()
-        if CachedSkillUI and CachedSkillUI.Parent then
-            return CachedSkillUI
-        end
-        local now = os.clock()
-        if now - CachedSkillUICheckAt < 0.25 then
-            return nil
-        end
-        CachedSkillUICheckAt = now
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local main = pg and pg:FindFirstChild("Main")
-        CachedSkillUI = main and main:FindFirstChild("Skills") or nil
-        return CachedSkillUI
+        return main and main:FindFirstChild("Skills")
     end
 
     local function IsPortalFruit(tool)
@@ -5640,17 +5615,13 @@ do
         if weaponTip == "Blox Fruit" then
             local list = Settings.FruitSkills or EMPTY_SKILL_LIST
             if IsPortalFruit(tool) then
-                if list ~= PortalFilteredSrc or #list ~= PortalFilteredLen then
-                    PortalFilteredSrc = list
-                    PortalFilteredLen = #list
-                    table.clear(PortalFilteredCache)
-                    for _, k in ipairs(list) do
-                        if string.upper(tostring(k)) ~= "V" then
-                            PortalFilteredCache[#PortalFilteredCache + 1] = k
-                        end
+                local filtered = {}
+                for _, k in ipairs(list) do
+                    if string.upper(tostring(k)) ~= "V" then
+                        filtered[#filtered + 1] = k
                     end
                 end
-                return PortalFilteredCache
+                return filtered
             end
             return list
         end
@@ -5677,15 +5648,8 @@ do
     end
 
     local function FindSkillHolder(ui, tool)
-        local memo = SkillHolderMemo[tool]
-        if memo and memo.Parent == ui then
-            return memo
-        end
         local holder = ui:FindFirstChild(tool.Name)
-        if holder then
-            SkillHolderMemo[tool] = holder
-            return holder
-        end
+        if holder then return holder end
         local char = LocalPlayer.Character
         local backpack = LocalPlayer:FindFirstChild("Backpack")
         local loose = nil
@@ -5694,16 +5658,12 @@ do
             local item = (char and char:FindFirstChild(name))
                 or (backpack and backpack:FindFirstChild(name))
             if item and item:IsA("Tool") and item.ToolTip == tool.ToolTip then
-                SkillHolderMemo[tool] = child
                 return child
             end
             if not loose and #name >= 4
                 and (string.find(tool.Name, name, 1, true) or string.find(name, tool.Name, 1, true)) then
                 loose = child
             end
-        end
-        if loose then
-            SkillHolderMemo[tool] = loose
         end
         return loose
     end
@@ -5742,7 +5702,6 @@ do
             end
         end
         return ready or EMPTY_SKILL_LIST
-    end
     end
 
     local function UpdatePredictedSkillAim(root)
@@ -5934,6 +5893,7 @@ do
             end
         end)
     end
+end
 
 task.spawn(function()
     while true do
