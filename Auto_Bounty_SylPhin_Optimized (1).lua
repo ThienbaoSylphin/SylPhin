@@ -573,7 +573,8 @@ do
         PointLight = true,
         SpotLight = true,
         SurfaceLight = true,
-        Highlight = true
+        Highlight = true,
+        Sound = true
     }
 
     local PART_CLASSES = {
@@ -639,7 +640,9 @@ do
     local ActiveFXObjects = {}
     local ActiveFXExpire = {}
     local ActiveFXSeen = setmetatable({}, { __mode = "k" })
-    local MAX_ACTIVE_FX = 320
+    -- Thay dòng local MAX_ACTIVE_FX = 320 (quanh dòng 777) bằng 2 dòng này:
+    local MAX_ACTIVE_FX = 64
+    local ActiveFXCursor = 0
 
     local function TrackBoostConn(conn)
         if conn then
@@ -696,6 +699,11 @@ do
             obj.Enabled = false
             obj.Brightness = 0
             obj.Range = 0
+        elseif cls == "Sound" then
+            obj.Volume = 0
+            if obj.Playing then
+                obj:Stop()
+            end
         else
             obj.Enabled = false
         end
@@ -717,6 +725,11 @@ do
         local cls = obj.ClassName
         if PART_CLASSES[cls] then
             if obj.Name == "RJRBountyTweenPart" then return end
+            if obj.Transparency == 1 and not obj.CanCollide and not obj.CanQuery then
+                return
+            end
+            if obj.CanCollide then obj.CanCollide = false end
+            if obj.CanQuery then obj.CanQuery = false end
             if obj.CastShadow then obj.CastShadow = false end
             if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
             if obj.LocalTransparencyModifier < 1 then
@@ -744,24 +757,23 @@ do
         end
     end
 
+    local ActiveFXCursor = 0
     local function EnqueueActiveFX(obj)
         if ActiveFXSeen[obj] then return end
         local cls = obj.ClassName
-        -- Chỉ cần theo dõi ngắn hạn các đối tượng có thể bị script chiêu bật lại sau task.wait()
         if not (PART_CLASSES[cls] or DECAL_CLASSES[cls] or cls == "Beam" or cls == "Highlight" or FX_GUI_CLASSES[cls]) then
             return
         end
         ActiveFXSeen[obj] = true
-        local n = #ActiveFXObjects
-        if n >= MAX_ACTIVE_FX then
-            local evicted = ActiveFXObjects[1]
+        local slot = #ActiveFXObjects + 1
+        if slot > MAX_ACTIVE_FX then
+            ActiveFXCursor = (ActiveFXCursor % MAX_ACTIVE_FX) + 1
+            slot = ActiveFXCursor
+            local evicted = ActiveFXObjects[slot]
             if evicted then ActiveFXSeen[evicted] = nil end
-            ActiveFXObjects[1] = obj
-            ActiveFXExpire[1] = os.clock() + 2.5
-        else
-            ActiveFXObjects[n + 1] = obj
-            ActiveFXExpire[n + 1] = os.clock() + 2.5
         end
+        ActiveFXObjects[slot] = obj
+        ActiveFXExpire[slot] = os.clock() + 0.5
     end
 
     local function FlushDeferredQueue()
@@ -932,7 +944,7 @@ do
     function Boost:StartActiveFXGuard(runId)
         task.spawn(function()
             while self.Enabled and self.RunId == runId do
-                task.wait(0.12)
+                task.wait(0.15)
                 if not self.Enabled or self.RunId ~= runId then break end
                 local now = os.clock()
                 local i = 1
@@ -1959,6 +1971,14 @@ do
         end
     end
 
+    local CORE_COLLIDE_PARTS = {
+        HumanoidRootPart = true,
+        Head = true,
+        Torso = true,
+        UpperTorso = true,
+        LowerTorso = true
+    }
+
     local function NoclipBind(char)
         NoclipRestore(Noclip.Saved)
         Noclip.Saved = {}
@@ -1970,14 +1990,18 @@ do
         end
         for _, d in ipairs(char:GetDescendants()) do
             if d:IsA("BasePart") then
-                Noclip.Parts[#Noclip.Parts + 1] = d
                 NoclipStrip(d, Noclip.Saved)
+                if CORE_COLLIDE_PARTS[d.Name] then
+                    Noclip.Parts[#Noclip.Parts + 1] = d
+                end
             end
         end
         Noclip.DescConn = char.DescendantAdded:Connect(function(d)
             if d:IsA("BasePart") then
-                Noclip.Parts[#Noclip.Parts + 1] = d
                 NoclipStrip(d, Noclip.Saved)
+                if CORE_COLLIDE_PARTS[d.Name] then
+                    Noclip.Parts[#Noclip.Parts + 1] = d
+                end
             end
         end)
     end
@@ -5166,7 +5190,6 @@ do
         Aim.Pos = CFrame.new(predicted)
     end
 
-    -- Đặt SkillHolding = true trước khi giữ phím và luôn trả về SkillHolding = false kể cả khi lỗi bằng pcall
     SendSkillKey = function(key, hold, root)
         local code = Enum.KeyCode[string.upper(tostring(key or ""))]
         if not code then return false end
@@ -5174,15 +5197,12 @@ do
         SkillHolding = true
         local keyPressed = false
         local ok, err = pcall(function()
+            if root and root.Parent then
+                UpdatePredictedSkillAim(root)
+            end
             VirtualInputManager:SendKeyEvent(true, code, false, game)
             keyPressed = true
-            local finishAt = tick() + holdSec
-            while tick() < finishAt do
-                if root and root.Parent then
-                    UpdatePredictedSkillAim(root)
-                end
-                task.wait(0.02)
-            end
+            task.wait(holdSec)
             if root and root.Parent then
                 UpdatePredictedSkillAim(root)
             end
@@ -5212,6 +5232,7 @@ do
     end
 
     local SkillCastToken = 0
+    local AimHooksChecked = false
 
     local function CastSkill(weaponTip, key, tool)
         if weaponTip == "Blox Fruit" and string.upper(tostring(key)) == "V" and IsPortalFruit(tool) then
@@ -5228,7 +5249,10 @@ do
         LastSkillCastTime = tick()
         LockWeapon("skill", hold + 0.08)
         UpdatePredictedSkillAim(root)
-        InstallAimHooks(tool)
+        if not AimHooksChecked then
+            AimHooksChecked = true
+            InstallAimHooks(tool)
+        end
         local ok = SendSkillKey(key, hold, root)
         task.delay(0.25, function()
             if SkillCastToken == token and not CurrentTargetRoot then
@@ -5859,61 +5883,42 @@ do
             or IsWeaponLocked()
     end
 
-    local function AddAttackTarget(list, seen, model, myPos)
-        if not model or seen[model] then return end
-        local root = model:FindFirstChild("HumanoidRootPart")
-        local hum = model:FindFirstChildOfClass("Humanoid")
-        if not root or not hum or hum.Health <= 0 then return end
-        if (root.Position - myPos).Magnitude > M1_RANGE then return end
-        seen[model] = true
-        list[#list + 1] = { Model = model, Root = root, Head = model:FindFirstChild("Head") or root }
-    end
-
-    local function GetAttackTargets()
-        local myRoot = GetHRP(LocalPlayer)
-        if not myRoot then return {} end
-        local myPos = myRoot.Position
-        local myChar = LocalPlayer.Character
-        local targets, seen = {}, {}
-
-        if CurrentTargetRoot and CurrentTargetRoot.Parent and CurrentTarget and CurrentTarget.Character then
-            AddAttackTarget(targets, seen, CurrentTarget.Character, myPos)
-            if #targets > 0 then return targets end
-        end
-
-        local chars = Workspace:FindFirstChild("Characters")
-        if chars then
-            for _, model in ipairs(chars:GetChildren()) do
-                if model ~= myChar then
-                    AddAttackTarget(targets, seen, model, myPos)
-                end
-            end
-        end
-        return targets
-    end
+    local ReusableHitEntry = { nil, nil }
+    local ReusableHitList = { ReusableHitEntry }
 
     local CachedSeedValue, CachedSeedTime = 1, 0
     local CachedEncTs, CachedEncName = -1, nil
 
     local function PerformFastAttack()
-        local char = LocalPlayer.Character
-        if not char then return end
-        if not (char:FindFirstChildOfClass("Tool") or char:FindFirstChild("EquippedWeapon")) then return end
-        local targets = GetAttackTargets()
-        if #targets == 0 then return end
+        local target = CurrentTarget
+        local targetChar = target and target.Character
+        local targetRoot = CurrentTargetRoot
+        if not (targetChar and targetRoot and targetRoot.Parent) then return end
+
+        local myChar = LocalPlayer.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myRoot or (targetRoot.Position - myRoot.Position).Magnitude > M1_RANGE then
+            return
+        end
+        if not (myChar:FindFirstChildOfClass("Tool") or myChar:FindFirstChild("EquippedWeapon")) then
+            return
+        end
+        local targetHum = targetChar:FindFirstChildOfClass("Humanoid")
+        if not targetHum or targetHum.Health <= 0 then return end
+
         if not AttackState.AttackRemote then
             AttackState.AttackRemote = Net:WaitForChild("RE/RegisterAttack")
             AttackState.HitRemote = Net:WaitForChild("RE/RegisterHit")
             AttackState.Seed = Net:FindFirstChild("seed")
         end
-        local mainTarget = targets[1]
-        local hitList = {}
-        for _, target in ipairs(targets) do
-            hitList[#hitList + 1] = { target.Model, target.Root }
-        end
+
+        local head = targetChar:FindFirstChild("Head") or targetRoot
+        ReusableHitEntry[1] = targetChar
+        ReusableHitEntry[2] = targetRoot
+
         pcall(function()
             AttackState.AttackRemote:FireServer(0)
-            AttackState.HitRemote:FireServer(mainTarget.Head, hitList)
+            AttackState.HitRemote:FireServer(head, ReusableHitList)
         end)
         if AttackState.FoundRemote and AttackState.FoundRemoteId then
             pcall(function()
@@ -5930,9 +5935,12 @@ do
                         return string.char(bit32.bxor(string.byte(c), timestamp))
                     end)
                 end
-                AttackState.FoundRemote:FireServer(CachedEncName, encryptedId, mainTarget.Head, hitList)
+                AttackState.FoundRemote:FireServer(CachedEncName, encryptedId, head, ReusableHitList)
             end)
         end
+
+        ReusableHitEntry[1] = nil
+        ReusableHitEntry[2] = nil
     end
 
     task.spawn(function()
