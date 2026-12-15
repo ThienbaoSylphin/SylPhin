@@ -70,6 +70,8 @@ local InjectedConfig = (function()
 end)()
 
 local SyncFPSBoost = nil
+local SyncOptionalVisualLoops = nil
+local RebuildTargetFilterCaches = nil
 local ApplyPlayerRange = nil
 local ApplyBountyRange = nil
 
@@ -189,6 +191,8 @@ local function ApplyConfigTable(data)
     Settings.Language = tostring(Settings.Language or "English")
     if ApplyPlayerRange then ApplyPlayerRange(Settings.HopPlayerRange) end
     if ApplyBountyRange then ApplyBountyRange(Settings.HopBountyRange) end
+    if RebuildTargetFilterCaches then RebuildTargetFilterCaches() end
+    if SyncOptionalVisualLoops then SyncOptionalVisualLoops() end
     return true
 end
 
@@ -240,7 +244,9 @@ task.spawn(function()
                 ApplyBountyRange(lastBountyStr)
             end
         end
+        if RebuildTargetFilterCaches then RebuildTargetFilterCaches() end
         if SyncFPSBoost then SyncFPSBoost() end
+        if SyncOptionalVisualLoops then SyncOptionalVisualLoops() end
     end
 end)
 
@@ -340,7 +346,8 @@ local function IsTempSkipped(plr, now)
     return true
 end
 
--- Vẽ đường nối đỏ và vòng tròn chấm đỏ tới mục tiêu trong tầm 200 studs
+-- Vẽ đường nối đỏ và vòng tròn chấm đỏ tới mục tiêu trong tầm 200 studs (ngắt hẳn RenderStepped khi tắt ESP)
+local SyncAimVisualLoop = nil
 do
     local okDraw, aimLine = pcall(Drawing.new, "Line")
     local okCircle, aimDot = pcall(Drawing.new, "Circle")
@@ -357,6 +364,9 @@ do
         aimDot.Visible = false
 
         local aimVisible = false
+        local aimConn = nil
+        local visualAccumulator = 0
+
         local function HideAimVisual()
             if not aimVisible then return end
             aimVisible = false
@@ -364,11 +374,14 @@ do
             aimDot.Visible = false
         end
 
-        local visualAccumulator = 0
-        RunService.RenderStepped:Connect(function(dt)
+        local function OnAimRenderStep(dt)
             if not Settings.ESP or Settings.ESP_AimLine == false or not Settings.AutoBounty then
                 HideAimVisual()
                 visualAccumulator = 0
+                if aimConn then
+                    aimConn:Disconnect()
+                    aimConn = nil
+                end
                 return
             end
 
@@ -394,7 +407,8 @@ do
                 return
             end
 
-            if (targetRoot.Position - myRoot.Position).Magnitude > 200 then
+            local delta = targetRoot.Position - myRoot.Position
+            if delta:Dot(delta) > 40000 then
                 HideAimVisual()
                 return
             end
@@ -414,13 +428,30 @@ do
             else
                 HideAimVisual()
             end
-        end)
+        end
+
+        SyncAimVisualLoop = function()
+            local wanted = Settings.ESP == true and Settings.ESP_AimLine ~= false and Settings.AutoBounty == true
+            if wanted and not aimConn then
+                visualAccumulator = 0
+                aimConn = RunService.RenderStepped:Connect(OnAimRenderStep)
+            elseif not wanted and aimConn then
+                aimConn:Disconnect()
+                aimConn = nil
+                visualAccumulator = 0
+                HideAimVisual()
+            end
+        end
+        SyncAimVisualLoop()
     end
 end
 
--- Smooth native spectate: follow the active combat target and restore the local player when it clears.
+-- Smooth native spectate: follow the active combat target and disconnect Heartbeat completely when disabled.
+local SyncSpectateLoop = nil
 do
     local LastCameraSubject = nil
+    local SpectateConn = nil
+    local lastSpectateUpdate = 0
 
     local function UpdateCombatCamera()
         local camera = Workspace.CurrentCamera
@@ -453,18 +484,36 @@ do
         end
     end
 
-    local lastSpectateUpdate = 0
-    RunService.Heartbeat:Connect(function()
-        local spectateOn = Settings.AutoBounty and Settings.SpectateTarget
-        if not spectateOn and not LastCameraSubject then return end
+    local function OnSpectateHeartbeat()
+        local spectateOn = Settings.AutoBounty == true and Settings.SpectateTarget == true
+        if not spectateOn and not LastCameraSubject then
+            if SpectateConn then
+                SpectateConn:Disconnect()
+                SpectateConn = nil
+            end
+            return
+        end
         local now = os.clock()
         if now - lastSpectateUpdate < 0.1 then return end
         lastSpectateUpdate = now
         pcall(UpdateCombatCamera)
         if not spectateOn then
             LastCameraSubject = nil
+            if SpectateConn then
+                SpectateConn:Disconnect()
+                SpectateConn = nil
+            end
         end
-    end)
+    end
+
+    SyncSpectateLoop = function()
+        local wanted = (Settings.AutoBounty == true and Settings.SpectateTarget == true) or (LastCameraSubject ~= nil)
+        if wanted and not SpectateConn then
+            lastSpectateUpdate = 0
+            SpectateConn = RunService.Heartbeat:Connect(OnSpectateHeartbeat)
+        end
+    end
+    SyncSpectateLoop()
 
     LocalPlayer.CharacterAdded:Connect(function(character)
         local wasSpectating = LastCameraSubject ~= nil
@@ -481,6 +530,11 @@ do
             end
         end)
     end)
+end
+
+SyncOptionalVisualLoops = function()
+    if SyncAimVisualLoop then SyncAimVisualLoop() end
+    if SyncSpectateLoop then SyncSpectateLoop() end
 end
 
 local Stay = {
@@ -561,6 +615,9 @@ do
     local ZERO_NUM_SEQ = NumberSequence.new(0)
     local FULL_TRANS_SEQ = NumberSequence.new(1)
     local ZERO_RANGE = NumberRange.new(0)
+    local SMOOTH_PLASTIC = Enum.Material.SmoothPlastic
+    local WATER_MATERIAL = Enum.Material.Water
+    local FORCE_FIELD_MATERIAL = Enum.Material.ForceField
 
     local VFX_CLASSES = {
         ParticleEmitter = true,
@@ -628,7 +685,9 @@ do
         ChestModels = true
     }
 
-    local TRACKED_CLASSES = {}
+    local TRACKED_CLASSES = {
+        SurfaceAppearance = true
+    }
     for k in pairs(VFX_CLASSES) do TRACKED_CLASSES[k] = true end
     for k in pairs(PART_CLASSES) do TRACKED_CLASSES[k] = true end
     for k in pairs(DECAL_CLASSES) do TRACKED_CLASSES[k] = true end
@@ -640,9 +699,16 @@ do
     local ActiveFXObjects = {}
     local ActiveFXExpire = {}
     local ActiveFXSeen = setmetatable({}, { __mode = "k" })
-    -- Thay dòng local MAX_ACTIVE_FX = 320 (quanh dòng 777) bằng 2 dòng này:
     local MAX_ACTIVE_FX = 64
     local ActiveFXCursor = 0
+
+    local MapSubtree = setmetatable({}, { __mode = "k" })
+    local TopEntitySet = setmetatable({}, { __mode = "k" })
+    local TopFXBurstAt = setmetatable({}, { __mode = "k" })
+
+    local function DisconnectSingleConn(c)
+        c:Disconnect()
+    end
 
     local function TrackBoostConn(conn)
         if conn then
@@ -655,7 +721,7 @@ do
         for i = #Boost.Conns, 1, -1 do
             local c = Boost.Conns[i]
             if c then
-                pcall(function() c:Disconnect() end)
+                pcall(DisconnectSingleConn, c)
             end
             Boost.Conns[i] = nil
         end
@@ -714,18 +780,65 @@ do
         pcall(DisableVFXInner, obj)
     end
 
-    local function DisableShadow(obj)
-        if obj.CastShadow then
-            pcall(function() obj.CastShadow = false end)
+    local function OptimizeEntityVisualInner(obj)
+        local cls = obj.ClassName
+        if VFX_CLASSES[cls] then
+            if not (cls == "Highlight" and obj.Name == "ESP_Highlight") then
+                DisableVFXInner(obj)
+            end
+        elseif PART_CLASSES[cls] then
+            if obj.CastShadow then obj.CastShadow = false end
+            if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
+            local mat = obj.Material
+            if mat ~= SMOOTH_PLASTIC and mat ~= FORCE_FIELD_MATERIAL then
+                obj.Material = SMOOTH_PLASTIC
+            end
         end
     end
 
-    -- Chỉ ẩn hiển thị (Transparency + LocalTransparencyModifier = 1), KHÔNG đổi Size/CFrame/CanTouch/CanQuery để giữ 100% hitbox
+    local function OptimizeEntityVisual(obj)
+        pcall(OptimizeEntityVisualInner, obj)
+    end
+
+    -- Tối ưu GPU cho Map: tắt sạch PBR SurfaceAppearance, Texture, Decal, Bóng đổ, Đèn/Hạt trên đảo (giữ 100% va chạm & hình khối)
+    local function OptimizeMapVisualInner(obj)
+        local cls = obj.ClassName
+        if PART_CLASSES[cls] then
+            if obj.CastShadow then obj.CastShadow = false end
+            if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
+            if obj.Name ~= "WaterBase-Plane" then
+                local mat = obj.Material
+                if mat ~= WATER_MATERIAL and mat ~= SMOOTH_PLASTIC then
+                    obj.Material = SMOOTH_PLASTIC
+                end
+            end
+            if cls == "MeshPart" and obj.TextureID ~= "" then
+                obj.TextureID = ""
+            end
+        elseif DECAL_CLASSES[cls] then
+            if obj.Transparency < 1 then obj.Transparency = 1 end
+            if obj.Texture ~= "" then obj.Texture = "" end
+        elseif MESH_CLASSES[cls] then
+            if obj.TextureId ~= "" then obj.TextureId = "" end
+        elseif VFX_CLASSES[cls] then
+            if not (cls == "Highlight" and obj.Name == "ESP_Highlight") then
+                DisableVFXInner(obj)
+            end
+        elseif cls == "SurfaceAppearance" then
+            obj:Destroy()
+        end
+    end
+
+    local function OptimizeMapVisual(obj)
+        pcall(OptimizeMapVisualInner, obj)
+    end
+
+    -- Chỉ ẩn hiển thị (Transparency + LocalTransparencyModifier = 1), KHÔNG đổi Size/CFrame/CanTouch để giữ 100% hitbox
     local function HideSkillVisualInner(obj)
         local cls = obj.ClassName
         if PART_CLASSES[cls] then
             if obj.Name == "RJRBountyTweenPart" then return end
-            if obj.Transparency == 1 and not obj.CanCollide and not obj.CanQuery then
+            if obj.Transparency == 1 and obj.LocalTransparencyModifier == 1 and not obj.CanCollide and not obj.CanQuery then
                 return
             end
             if obj.CanCollide then obj.CanCollide = false end
@@ -757,7 +870,6 @@ do
         end
     end
 
-    local ActiveFXCursor = 0
     local function EnqueueActiveFX(obj)
         if ActiveFXSeen[obj] then return end
         local cls = obj.ClassName
@@ -805,21 +917,34 @@ do
 
     local BoundPostEffects = setmetatable({}, { __mode = "k" })
 
+    local function ClearAtmosphereInner(obj)
+        obj.Density = 0
+        obj.Haze = 0
+        obj.Glare = 0
+    end
+
+    local function DisableSkyExtrasInner(obj)
+        obj.CelestialBodiesShown = false
+        obj.StarCount = 0
+    end
+
+    local function DisableEnabledPropInner(obj)
+        obj.Enabled = false
+    end
+
     local function ProcessLightingChild(obj)
         if not obj then return end
         local cls = obj.ClassName
         if cls == "Atmosphere" then
-            pcall(function()
-                obj.Density = 0
-                obj.Haze = 0
-                obj.Glare = 0
-            end)
+            pcall(ClearAtmosphereInner, obj)
         elseif cls == "Clouds" then
-            pcall(function() obj.Enabled = false end)
+            pcall(DisableEnabledPropInner, obj)
+        elseif cls == "Sky" then
+            pcall(DisableSkyExtrasInner, obj)
         elseif obj:IsA("PostEffect") then
             -- Giữ lại Lighting.Blur làm fallback cho AutoKen
             if cls == "BlurEffect" and obj.Name == "Blur" then return end
-            pcall(function() obj.Enabled = false end)
+            pcall(DisableEnabledPropInner, obj)
             if not BoundPostEffects[obj] then
                 local propConn
                 local destroyConn
@@ -841,6 +966,9 @@ do
     local Cache = {}
     local function RefreshCache()
         Cache.Map = Workspace:FindFirstChild("Map")
+        if Cache.Map then
+            MapSubtree[Cache.Map] = true
+        end
         Cache.Origin = Workspace:FindFirstChild("_WorldOrigin")
         Cache.Characters = Workspace:FindFirstChild("Characters")
         Cache.Enemies = Workspace:FindFirstChild("Enemies")
@@ -850,12 +978,19 @@ do
         Cache.Cam = Workspace.CurrentCamera
     end
 
-    -- Phân loại vùng siêu nhanh O(depth): bỏ qua hoàn toàn Map, bảo vệ SafeZones/VArena/Fruit/Character
+    -- Phân loại vùng O(1) nhờ cache cây Map & burst cache cho FX Model nhiều Part
     local function ClassifyZone(obj)
+        local p = obj.Parent
+        if not p then return "protected" end
+        if MapSubtree[p] then
+            return "map"
+        end
+
         local map = Cache.Map
         if not map or not map.Parent then
             map = Workspace:FindFirstChild("Map")
             Cache.Map = map
+            if map then MapSubtree[map] = true end
         end
         local origin = Cache.Origin
         if not origin or not origin.Parent then
@@ -865,9 +1000,11 @@ do
         local cam = Workspace.CurrentCamera
 
         local top = obj
-        local p = obj.Parent
         while p and p ~= Workspace do
-            if p == map then return "map" end
+            if p == map or MapSubtree[p] then
+                MapSubtree[top] = true
+                return "map"
+            end
             if p == origin then
                 if ORIGIN_PROTECTED_NAMES[top.Name] then
                     return "protected"
@@ -885,12 +1022,22 @@ do
         if p ~= Workspace then
             return "protected"
         end
-        if top == map then return "map" end
+        if top == map then
+            MapSubtree[top] = true
+            return "map"
+        end
         if top == origin then return "protected" end
         if top == cam then return "fx" end
 
+        if TopEntitySet[top] then
+            return "entity"
+        end
+
         local topName = top.Name
-        if WORKSPACE_ENTITY_NAMES[topName] then return "entity" end
+        if WORKSPACE_ENTITY_NAMES[topName] then
+            TopEntitySet[top] = true
+            return "entity"
+        end
         if WORKSPACE_PROTECTED_NAMES[topName] then return "protected" end
 
         local topCls = top.ClassName
@@ -901,14 +1048,22 @@ do
             return "protected"
         end
         if topCls == "Model" then
+            local now = os.clock()
+            local burstAt = TopFXBurstAt[top]
+            if burstAt and (now - burstAt) < 0.05 then
+                return "fx"
+            end
             if top == LocalPlayer.Character or Players:GetPlayerFromCharacter(top) then
+                TopEntitySet[top] = true
                 return "entity"
             end
             if top:FindFirstChildOfClass("Humanoid")
                 or top:FindFirstChildOfClass("VehicleSeat")
                 or top:FindFirstChildOfClass("Seat") then
+                TopEntitySet[top] = true
                 return "entity"
             end
+            TopFXBurstAt[top] = now
         end
         return "fx"
     end
@@ -999,7 +1154,7 @@ do
                 end
             end
 
-            -- 2. Tắt VFX/Highlight/Shadow trên nhân vật, quái, NPC, thuyền (giữ nguyên hình dáng nhân vật)
+            -- 2. Tắt VFX/Highlight/Shadow và tối ưu vật liệu trên nhân vật, quái, NPC, thuyền (giữ nguyên hình dáng nhân vật)
             for _, folder in ipairs({ Cache.Characters, Cache.Enemies, Cache.NPCs, Cache.Boats, Cache.SeaBeasts }) do
                 if folder and folder.Parent then
                     local list = folder:GetDescendants()
@@ -1008,10 +1163,8 @@ do
                         local obj = list[i]
                         if obj and obj.Parent then
                             local cls = obj.ClassName
-                            if VFX_CLASSES[cls] then
-                                DisableVFX(obj)
-                            elseif PART_CLASSES[cls] then
-                                DisableShadow(obj)
+                            if VFX_CLASSES[cls] or PART_CLASSES[cls] then
+                                OptimizeEntityVisual(obj)
                             end
                         end
                         if i % 160 == 0 and os.clock() - t0 >= budget then
@@ -1041,6 +1194,31 @@ do
                     end
                 end
             end
+
+            -- 4. Tối ưu GPU cho Map theo từng đảo nhỏ (chunked per-island, không cấp phát mảng khổng lồ gây khựng)
+            local map = Cache.Map
+            if map and map.Parent then
+                MapSubtree[map] = true
+                for _, island in ipairs(map:GetChildren()) do
+                    if not self.Enabled or self.RunId ~= runId then return end
+                    MapSubtree[island] = true
+                    if TRACKED_CLASSES[island.ClassName] then
+                        OptimizeMapVisual(island)
+                    end
+                    local list = island:GetDescendants()
+                    for i = 1, #list do
+                        if not self.Enabled or self.RunId ~= runId then return end
+                        local obj = list[i]
+                        if obj and obj.Parent and TRACKED_CLASSES[obj.ClassName] then
+                            OptimizeMapVisual(obj)
+                        end
+                        if i % 180 == 0 and os.clock() - t0 >= budget then
+                            task.wait()
+                            t0 = os.clock()
+                        end
+                    end
+                end
+            end
         end)
     end
 
@@ -1056,6 +1234,9 @@ do
         table.clear(ActiveFXObjects)
         table.clear(ActiveFXExpire)
         table.clear(ActiveFXSeen)
+        table.clear(MapSubtree)
+        table.clear(TopEntitySet)
+        table.clear(TopFXBurstAt)
         DeferredScheduled = false
 
         if value then
@@ -1063,9 +1244,16 @@ do
                 pcall(setfflag, self.FlagName, "1500")
             end
 
+            if type(sethiddenproperty) == "function" then
+                if not pcall(sethiddenproperty, self.Lighting, "Technology", Enum.Technology.Compatibility) then
+                    pcall(sethiddenproperty, self.Lighting, "Technology", Enum.Technology.Voxel)
+                end
+            end
+
             pcall(function()
                 self.Lighting.GlobalShadows = false
                 self.Lighting.ShadowSoftness = 0
+                self.Lighting.FogStart = 9e9
                 self.Lighting.FogEnd = 9e9
                 self.Lighting.Brightness = 1
                 self.Lighting.EnvironmentDiffuseScale = 0
@@ -1075,6 +1263,9 @@ do
                 local render = settings().Rendering
                 render.QualityLevel = Enum.QualityLevel.Level01
                 render.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
+            end)
+            pcall(function()
+                UserSettings():GetService("UserGameSettings").SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
             end)
 
             local terrain = Workspace:FindFirstChildOfClass("Terrain")
@@ -1101,7 +1292,7 @@ do
             self:RunInitialSweep(self.RunId)
             self:StartActiveFXGuard(self.RunId)
 
-            -- Chặn tức thì mọi Mesh/Part/Decal/Beam/Particle chiêu vừa spawn (0 listener trên từng Part, 0 đụng Map)
+            -- Chặn tức thì mọi Mesh/Part/Decal/Beam/Particle chiêu vừa spawn & tối ưu nhanh chunk Map mới stream
             TrackBoostConn(Workspace.DescendantAdded:Connect(function(obj)
                 if not self.Enabled then return end
                 local cls = obj.ClassName
@@ -1111,7 +1302,7 @@ do
                 end
 
                 local zone = ClassifyZone(obj)
-                if zone == "map" or zone == "protected" then
+                if zone == "protected" then
                     return
                 end
 
@@ -1120,11 +1311,14 @@ do
                     return
                 end
 
+                if zone == "map" then
+                    OptimizeMapVisual(obj)
+                    return
+                end
+
                 if zone == "entity" then
-                    if VFX_CLASSES[cls] then
-                        DisableVFX(obj)
-                    elseif PART_CLASSES[cls] then
-                        DisableShadow(obj)
+                    if VFX_CLASSES[cls] or PART_CLASSES[cls] then
+                        OptimizeEntityVisual(obj)
                     end
                 end
             end))
@@ -1263,25 +1457,92 @@ LocalPlayer.Idled:Connect(function()
     VirtualUser:ClickButton2(Vector2.new())
 end)
 
+local LocalCharCache = {
+    Char = nil,
+    HRP = nil,
+    Hum = nil,
+    RaceTransformed = nil,
+    V4CheckAt = 0,
+    AccSpeed = 0,
+    AccCheckAt = 0,
+    CombatUI = nil,
+    CombatUICheckAt = 0
+}
+
+local function SyncLocalCharCache()
+    local char = LocalPlayer.Character
+    if not char then
+        LocalCharCache.Char = nil
+        LocalCharCache.HRP = nil
+        LocalCharCache.Hum = nil
+        LocalCharCache.RaceTransformed = nil
+        LocalCharCache.AccSpeed = 0
+        return nil
+    end
+    if LocalCharCache.Char ~= char then
+        LocalCharCache.Char = char
+        LocalCharCache.HRP = char:FindFirstChild("HumanoidRootPart")
+        LocalCharCache.Hum = char:FindFirstChildOfClass("Humanoid")
+        LocalCharCache.RaceTransformed = char:FindFirstChild("RaceTransformed")
+        LocalCharCache.V4CheckAt = os.clock()
+        LocalCharCache.AccSpeed = 0
+        LocalCharCache.AccCheckAt = 0
+    else
+        local hrp = LocalCharCache.HRP
+        if not hrp or hrp.Parent ~= char then
+            LocalCharCache.HRP = char:FindFirstChild("HumanoidRootPart")
+        end
+        local hum = LocalCharCache.Hum
+        if not hum or hum.Parent ~= char then
+            LocalCharCache.Hum = char:FindFirstChildOfClass("Humanoid")
+        end
+    end
+    return char
+end
+
+local function GetCachedInCombatUI()
+    local ui = LocalCharCache.CombatUI
+    if ui and ui.Parent then
+        return ui
+    end
+    local now = os.clock()
+    if now - LocalCharCache.CombatUICheckAt < 1.0 then
+        return nil
+    end
+    LocalCharCache.CombatUICheckAt = now
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local main = pg and pg:FindFirstChild("Main")
+    local hud = main and main:FindFirstChild("BottomHUDList")
+    ui = hud and hud:FindFirstChild("InCombat") or nil
+    LocalCharCache.CombatUI = ui
+    return ui
+end
+
 local function GetHRP(plr)
-    plr = plr or LocalPlayer
-    local char = plr and plr.Character
+    if not plr or plr == LocalPlayer then
+        SyncLocalCharCache()
+        return LocalCharCache.HRP
+    end
+    local char = plr.Character
     return char and char:FindFirstChild("HumanoidRootPart")
 end
 
 local function GetHumanoid(plr)
-    plr = plr or LocalPlayer
-    local char = plr and plr.Character
+    if not plr or plr == LocalPlayer then
+        SyncLocalCharCache()
+        return LocalCharCache.Hum
+    end
+    local char = plr.Character
     return char and char:FindFirstChildOfClass("Humanoid")
 end
 
 -- Keep only the current engagement when crossing a safe-zone boundary.
 function Stay:UpdateEngagement(plr)
     local char = plr and plr.Character
-    local ownChar = LocalPlayer.Character
+    local ownChar = SyncLocalCharCache()
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local ownHum = ownChar and ownChar:FindFirstChildOfClass("Humanoid")
-    local root, ownRoot = GetHRP(plr), GetHRP(LocalPlayer)
+    local ownHum = LocalCharCache.Hum
+    local root, ownRoot = GetHRP(plr), LocalCharCache.HRP
     local fight = self.Combat
     if fight.Player ~= plr or fight.Character ~= char or fight.OwnCharacter ~= ownChar then
         fight = { Player = plr, Character = char, OwnCharacter = ownChar }
@@ -1291,30 +1552,34 @@ function Stay:UpdateEngagement(plr)
         fight.Engaged = false
         return
     end
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local main = pg and pg:FindFirstChild("Main")
-    local hud = main and main:FindFirstChild("BottomHUDList")
-    local combatUI = hud and hud:FindFirstChild("InCombat")
+    local combatUI = GetCachedInCombatUI()
     local inCombat = ownChar:GetAttribute("InCombat") == true or (combatUI and combatUI.Visible == true)
     if not inCombat then
         fight.Engaged = false
-    elseif root and ownRoot and (root.Position - ownRoot.Position).Magnitude <= 150 then
-        if char:GetAttribute("InCombat") == true
-            or (fight.Health and hum.Health < fight.Health)
-            or (fight.OwnHealth and ownHum.Health < fight.OwnHealth) then
-            fight.Engaged = true
+    elseif root and ownRoot then
+        local d = root.Position - ownRoot.Position
+        if d:Dot(d) <= 22500 then
+            if char:GetAttribute("InCombat") == true
+                or (fight.Health and hum.Health < fight.Health)
+                or (fight.OwnHealth and ownHum.Health < fight.OwnHealth) then
+                fight.Engaged = true
+            end
         end
     end
     fight.Health, fight.OwnHealth = hum.Health, ownHum.Health
 end
 
+local function CallHumanoidEquip(hum, tool)
+    hum:EquipTool(tool)
+end
+
 -- Rút vũ khí tốc độ cao: phản hồi tức thì 0ms nếu client equip đồng bộ, chờ tối đa 40ms theo Heartbeat
 local function EquipTool(tool)
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local char = SyncLocalCharCache()
+    local hum = LocalCharCache.Hum
     if not hum or hum.Health <= 0 or hum.Sit or not tool then return false end
     if tool.Parent == char then return true end
-    pcall(function() hum:EquipTool(tool) end)
+    pcall(CallHumanoidEquip, hum, tool)
     if tool.Parent == char then return true end
     local deadline = os.clock() + 0.04
     while tool.Parent ~= char and os.clock() < deadline do
@@ -1323,17 +1588,32 @@ local function EquipTool(tool)
     return tool.Parent == char
 end
 
+local WeaponToolCache = {}
+
 local function FindWeaponTool(weaponTip)
-    local function scan(container)
-        if not container then return nil end
-        for _, item in ipairs(container:GetChildren()) do
+    local char = LocalPlayer.Character
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    local cached = WeaponToolCache[weaponTip]
+    if cached and (cached.Parent == char or (backpack and cached.Parent == backpack)) and cached.ToolTip == weaponTip then
+        return cached
+    end
+    if char then
+        for _, item in ipairs(char:GetChildren()) do
             if item:IsA("Tool") and item.ToolTip == weaponTip then
+                WeaponToolCache[weaponTip] = item
                 return item
             end
         end
-        return nil
     end
-    return scan(LocalPlayer.Character) or scan(LocalPlayer:FindFirstChild("Backpack"))
+    if backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item:IsA("Tool") and item.ToolTip == weaponTip then
+                WeaponToolCache[weaponTip] = item
+                return item
+            end
+        end
+    end
+    return nil
 end
 
 local function LockWeapon(owner, duration)
@@ -1376,31 +1656,57 @@ local function GetSafeZones()
     return nil
 end
 
+local LiveSafeZonesCache = {}
+local LiveSafeZonesFolder = nil
+local LiveSafeZonesAt = 0
+
+local function GetLiveSafeZones()
+    local now = os.clock()
+    if LiveSafeZonesFolder and LiveSafeZonesFolder.Parent and (now - LiveSafeZonesAt) < 5.0 then
+        return LiveSafeZonesCache
+    end
+    LiveSafeZonesAt = now
+    table.clear(LiveSafeZonesCache)
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local liveZones = origin and origin:FindFirstChild("SafeZones")
+    LiveSafeZonesFolder = liveZones
+    if liveZones then
+        for _, zone in ipairs(liveZones:GetChildren()) do
+            if zone:IsA("BasePart") then
+                local mesh = zone:FindFirstChildOfClass("SpecialMesh")
+                local radius = mesh and (mesh.Scale.X * 0.5) or (zone.Size.X * 0.5)
+                LiveSafeZonesCache[#LiveSafeZonesCache + 1] = {
+                    pos = zone.Position,
+                    rSq = radius * radius
+                }
+            end
+        end
+    end
+    return LiveSafeZonesCache
+end
+
 local function IsInSafeZone(plr)
     if not plr or not plr.Character then return false end
     local char = plr.Character
     if char:FindFirstChild("TempSafeZone") then return true end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if not hrp then return false end
-    local origin = Workspace:FindFirstChild("_WorldOrigin")
-    local liveZones = origin and origin:FindFirstChild("SafeZones")
-    if liveZones then
-        local pos = hrp.Position
-        for _, zone in ipairs(liveZones:GetChildren()) do
-            if zone:IsA("BasePart") then
-                local mesh = zone:FindFirstChildOfClass("SpecialMesh")
-                local radius = mesh and (mesh.Scale.X * 0.5) or (zone.Size.X * 0.5)
-                if (zone.Position - pos).Magnitude <= radius then
-                    return true
-                end
-            end
+    local pos = hrp.Position
+    local live = GetLiveSafeZones()
+    for i = 1, #live do
+        local z = live[i]
+        local d = z.pos - pos
+        if d:Dot(d) <= z.rSq then
+            return true
         end
     end
     local zones = GetSafeZones()
     if not zones then return false end
-    local pos = hrp.Position
-    for _, zone in ipairs(zones) do
-        if (pos - zone.pos).Magnitude <= zone.radius then
+    for i = 1, #zones do
+        local zone = zones[i]
+        local d = pos - zone.pos
+        local r = zone.radius
+        if d:Dot(d) <= r * r then
             return true
         end
     end
@@ -1512,32 +1818,111 @@ local function GetPlayerRaceName(plr)
     return attr and tostring(attr) or ""
 end
 
-local function IsSkippedFruit(plr)
-    local list = Settings.SkipFruits
-    if type(list) ~= "table" or next(list) == nil then return false end
-    local targetFruit = NormalizeFruit(GetPlayerFruitName(plr))
-    if targetFruit == "" then return false end
-    for k, v in pairs(list) do
-        local entry = (type(v) == "string" and v) or (v == true and type(k) == "string" and k) or nil
-        if entry and NormalizeFruit(entry) == targetFruit then
-            return true
+local CachedSkipFruitsSet = nil
+local CachedSkipRaceSet = nil
+local PlayerTraitCache = setmetatable({}, { __mode = "k" })
+
+RebuildTargetFilterCaches = function()
+    local fruitList = Settings.SkipFruits
+    if type(fruitList) == "table" and next(fruitList) ~= nil then
+        local map = {}
+        local hasAny = false
+        for k, v in pairs(fruitList) do
+            local entry = (type(v) == "string" and v) or (v == true and type(k) == "string" and k) or nil
+            if entry then
+                local norm = NormalizeFruit(entry)
+                if norm ~= "" then
+                    map[norm] = true
+                    hasAny = true
+                end
+            end
         end
+        CachedSkipFruitsSet = hasAny and map or nil
+    else
+        CachedSkipFruitsSet = nil
     end
-    return false
+
+    local raceList = Settings.SkipRace
+    if type(raceList) == "table" and next(raceList) ~= nil then
+        local map = {}
+        local hasAny = false
+        for k, v in pairs(raceList) do
+            local entry = (type(v) == "string" and v) or (v == true and type(k) == "string" and k) or nil
+            if entry then
+                local norm = NormalizeRace(entry)
+                if norm ~= "" then
+                    map[norm] = true
+                    hasAny = true
+                end
+            end
+        end
+        CachedSkipRaceSet = hasAny and map or nil
+    else
+        CachedSkipRaceSet = nil
+    end
+end
+RebuildTargetFilterCaches()
+
+local function GetNormalizedPlayerTraits(plr)
+    local now = os.clock()
+    local entry = PlayerTraitCache[plr]
+    if entry and (now - entry.t) < 1.5 then
+        return entry.fruit, entry.race
+    end
+    local f = NormalizeFruit(GetPlayerFruitName(plr))
+    local r = NormalizeRace(GetPlayerRaceName(plr))
+    if entry then
+        entry.t = now
+        entry.fruit = f
+        entry.race = r
+    else
+        PlayerTraitCache[plr] = { t = now, fruit = f, race = r }
+    end
+    return f, r
+end
+
+local function IsSkippedFruit(plr)
+    if not CachedSkipFruitsSet then return false end
+    local targetFruit = select(1, GetNormalizedPlayerTraits(plr))
+    return targetFruit ~= "" and CachedSkipFruitsSet[targetFruit] == true
 end
 
 local function IsSkippedRace(plr)
-    local list = Settings.SkipRace
-    if type(list) ~= "table" or next(list) == nil then return false end
-    local targetRace = NormalizeRace(GetPlayerRaceName(plr))
-    if targetRace == "" then return false end
-    for k, v in pairs(list) do
-        local entry = (type(v) == "string" and v) or (v == true and type(k) == "string" and k) or nil
-        if entry and NormalizeRace(entry) == targetRace then
-            return true
+    if not CachedSkipRaceSet then return false end
+    local _, targetRace = GetNormalizedPlayerTraits(plr)
+    return targetRace ~= "" and CachedSkipRaceSet[targetRace] == true
+end
+
+local NearbyEnemyV4Positions = {}
+local NearbyEnemyV4ScanAt = 0
+
+local function GetEnemyV4Positions()
+    local now = os.clock()
+    if now - NearbyEnemyV4ScanAt < 0.2 then
+        return NearbyEnemyV4Positions
+    end
+    NearbyEnemyV4ScanAt = now
+    table.clear(NearbyEnemyV4Positions)
+    local myTeam = LocalPlayer.Team
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= LocalPlayer then
+            local oChar = other.Character
+            if oChar then
+                local otherV4 = oChar:FindFirstChild("RaceTransformed")
+                if otherV4 and otherV4.Value == true then
+                    local sameTeam = myTeam and other.Team and myTeam == other.Team
+                    if not sameTeam then
+                        local otherRoot = oChar:FindFirstChild("HumanoidRootPart")
+                        local otherHum = oChar:FindFirstChildOfClass("Humanoid")
+                        if otherRoot and otherHum and otherHum.Health > 0 then
+                            NearbyEnemyV4Positions[#NearbyEnemyV4Positions + 1] = otherRoot.Position
+                        end
+                    end
+                end
+            end
         end
     end
-    return false
+    return NearbyEnemyV4Positions
 end
 
 local function EvaluateTarget(plr)
@@ -1548,12 +1933,21 @@ local function EvaluateTarget(plr)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hrp or not hum then return false, "missing_parts" end
     if hum.Health <= 0 then return false, "dead" end
-    if hrp.Position.Y < -100 then return false, "too_low" end
-    if IsInFriendlyPvp(plr) then return false, "friendly_pvp" end
-    if IsInSafeZone(plr) and not (plr == CurrentTarget and Stay.Combat.Engaged
-        and Stay.Combat.Player == plr and Stay.Combat.Character == char
-        and Stay.Combat.OwnCharacter == LocalPlayer.Character) then return false, "safe_zone" end
+    local pos = hrp.Position
+    if pos.Y < -100 then return false, "too_low" end
     if IsPVPDisabled(plr) then return false, "pvp_disabled" end
+    local myTeam = LocalPlayer.Team
+    local tgTeam = plr.Team
+    if myTeam and tgTeam and myTeam.Name == "Marines" and tgTeam.Name == "Marines" then
+        return false, "same_team"
+    end
+    local myHRP = GetHRP(LocalPlayer)
+    if not myHRP then return false, "no_local_hrp" end
+    local dSelf = pos - myHRP.Position
+    if dSelf:Dot(dSelf) > 900000000 then return false, "too_far" end
+    local myLv = GetLevel(LocalPlayer)
+    local tgLv = GetLevel(plr)
+    if myLv and tgLv and math.abs(myLv - tgLv) > 700 then return false, "level_gap" end
     if IsSkippedFruit(plr) then return false, "skip_fruit" end
     if IsSkippedRace(plr) then return false, "skip_race" end
     if Settings.SkipRaceV4 then
@@ -1561,32 +1955,18 @@ local function EvaluateTarget(plr)
         if targetV4 and targetV4.Value == true then
             return false, "target_v4"
         end
-        for _, other in ipairs(Players:GetPlayers()) do
-            if other ~= LocalPlayer and other.Character then
-                local otherV4 = other.Character:FindFirstChild("RaceTransformed")
-                local otherRoot = other.Character:FindFirstChild("HumanoidRootPart")
-                local otherHum = other.Character:FindFirstChildOfClass("Humanoid")
-                local sameTeam = LocalPlayer.Team and other.Team
-                    and LocalPlayer.Team == other.Team
-                if not sameTeam and otherV4 and otherV4.Value == true and otherRoot
-                    and otherHum and otherHum.Health > 0
-                    and (otherRoot.Position - hrp.Position).Magnitude <= 400 then
-                    return false, "nearby_v4"
-                end
+        local v4List = GetEnemyV4Positions()
+        for i = 1, #v4List do
+            local dv4 = v4List[i] - pos
+            if dv4:Dot(dv4) <= 160000 then
+                return false, "nearby_v4"
             end
         end
     end
-    local myTeam = LocalPlayer.Team
-    local tgTeam = plr.Team
-    if myTeam and tgTeam and myTeam.Name == "Marines" and tgTeam.Name == "Marines" then
-        return false, "same_team"
-    end
-    local myLv = GetLevel(LocalPlayer)
-    local tgLv = GetLevel(plr)
-    if myLv and tgLv and math.abs(myLv - tgLv) > 700 then return false, "level_gap" end
-    local myHRP = GetHRP(LocalPlayer)
-    if not myHRP then return false, "no_local_hrp" end
-    if (hrp.Position - myHRP.Position).Magnitude > 30000 then return false, "too_far" end
+    if IsInFriendlyPvp(plr) then return false, "friendly_pvp" end
+    if IsInSafeZone(plr) and not (plr == CurrentTarget and Stay.Combat.Engaged
+        and Stay.Combat.Player == plr and Stay.Combat.Character == char
+        and Stay.Combat.OwnCharacter == LocalPlayer.Character) then return false, "safe_zone" end
     return true, nil
 end
 
@@ -1713,29 +2093,53 @@ local function InstallGameMouseHook()
     if not mouse then return false end
     local gmt = getrawmetatable(game)
     if not gmt then return false end
+    local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
     local ok = pcall(function()
         setreadonly(gmt, false)
         local oldIndex = gmt.__index
-        gmt.__index = newcclosure(function(self, key)
-            local targetPos = Aim.Position
-            if targetPos and self == mouse and not checkcaller() then
-                local cam = Workspace.CurrentCamera
-                local camPos = cam and cam.CFrame.Position or nil
-                if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
-                if key == "Target" then return Aim.Part end
-                if camPos then
-                    local dir = targetPos - camPos
-                    if dir.Magnitude > 0.001 then
-                        if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
-                        if key == "Origin" then return CFrame.new(camPos) end
-                        if key == "Direction" then return dir.Unit end
+        if type(oldIndex) == "function" then
+            gmt.__index = newcclosure(function(self, key)
+                if self == mouse then
+                    local targetPos = Aim.Position
+                    if targetPos and not isCaller() then
+                        if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
+                        if key == "Target" then return Aim.Part end
+                        local cam = Workspace.CurrentCamera
+                        local camPos = cam and cam.CFrame.Position or nil
+                        if camPos then
+                            local dir = targetPos - camPos
+                            if dir.Magnitude > 0.001 then
+                                if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
+                                if key == "Origin" then return CFrame.new(camPos) end
+                                if key == "Direction" then return dir.Unit end
+                            end
+                        end
                     end
                 end
-            end
-            if type(oldIndex) == "function" then return oldIndex(self, key) end
-            if type(oldIndex) == "table" then return oldIndex[key] end
-            return nil
-        end)
+                return oldIndex(self, key)
+            end)
+        else
+            gmt.__index = newcclosure(function(self, key)
+                if self == mouse then
+                    local targetPos = Aim.Position
+                    if targetPos and not isCaller() then
+                        if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
+                        if key == "Target" then return Aim.Part end
+                        local cam = Workspace.CurrentCamera
+                        local camPos = cam and cam.CFrame.Position or nil
+                        if camPos then
+                            local dir = targetPos - camPos
+                            if dir.Magnitude > 0.001 then
+                                if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
+                                if key == "Origin" then return CFrame.new(camPos) end
+                                if key == "Direction" then return dir.Unit end
+                            end
+                        end
+                    end
+                end
+                return oldIndex and oldIndex[key] or nil
+            end)
+        end
         setreadonly(gmt, true)
         Aim.MouseGame = mouse
         Aim.GameHookReady = true
@@ -1869,17 +2273,14 @@ do
     local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
     local oldNamecall
     local function namecallHook(self, ...)
-        if select("#", ...) == 1 and getnamecallmethod() == "FireServer" then
-            local arg = ...
-            if typeof(arg) == "Vector3" and not isCaller() and tostring(self) == "RemoteEvent" then
-                SkillSend.Seen = SkillSend.Seen + 1
-                local now = os.clock()
-                local last = SkillSend.Last[self]
-                if last and now - last < SkillSend.Interval then
-                    return nil
-                end
-                SkillSend.Last[self] = now
+        if select("#", ...) == 1 and typeof((...)) == "Vector3" and not isCaller() and getnamecallmethod() == "FireServer" and self.Name == "RemoteEvent" then
+            SkillSend.Seen = SkillSend.Seen + 1
+            local now = os.clock()
+            local last = SkillSend.Last[self]
+            if last and now - last < SkillSend.Interval then
+                return nil
             end
+            SkillSend.Last[self] = now
         end
         return oldNamecall(self, ...)
     end
@@ -1945,11 +2346,21 @@ do
         end
     end
 
+    local NOCLIP_CORE_NAMES = {
+        HumanoidRootPart = true,
+        Head = true,
+        Torso = true,
+        UpperTorso = true,
+        LowerTorso = true
+    }
+
     local Noclip = {
         Conn = nil,
         DescConn = nil,
         Char = nil,
-        Parts = nil,
+        CoreParts = nil,
+        ExtraParts = nil,
+        NextExtraSweep = 0,
         Saved = nil
     }
 
@@ -1960,38 +2371,44 @@ do
         end
     end
 
+    local function RestoreSinglePartInner(part)
+        if part.Parent then
+            part.CanCollide = true
+        end
+    end
+
     local function NoclipRestore(saved)
         if not saved then return end
         for part in pairs(saved) do
-            pcall(function()
-                if part.Parent then
-                    part.CanCollide = true
-                end
-            end)
+            pcall(RestoreSinglePartInner, part)
         end
+    end
+
+    local function RegisterNoclipPart(d)
+        if not d:IsA("BasePart") then return end
+        if NOCLIP_CORE_NAMES[d.Name] then
+            Noclip.CoreParts[#Noclip.CoreParts + 1] = d
+        else
+            Noclip.ExtraParts[#Noclip.ExtraParts + 1] = d
+        end
+        NoclipStrip(d, Noclip.Saved)
     end
 
     local function NoclipBind(char)
         NoclipRestore(Noclip.Saved)
         Noclip.Saved = {}
         Noclip.Char = char
-        Noclip.Parts = {}
+        Noclip.CoreParts = {}
+        Noclip.ExtraParts = {}
+        Noclip.NextExtraSweep = 0
         if Noclip.DescConn then
             Noclip.DescConn:Disconnect()
             Noclip.DescConn = nil
         end
         for _, d in ipairs(char:GetDescendants()) do
-            if d:IsA("BasePart") then
-                Noclip.Parts[#Noclip.Parts + 1] = d
-                NoclipStrip(d, Noclip.Saved)
-            end
+            RegisterNoclipPart(d)
         end
-        Noclip.DescConn = char.DescendantAdded:Connect(function(d)
-            if d:IsA("BasePart") then
-                Noclip.Parts[#Noclip.Parts + 1] = d
-                NoclipStrip(d, Noclip.Saved)
-            end
-        end)
+        Noclip.DescConn = char.DescendantAdded:Connect(RegisterNoclipPart)
     end
 
     function NoclipStart()
@@ -2006,14 +2423,32 @@ do
                 NoclipBind(current)
                 return
             end
-            local parts = Noclip.Parts
-            if not parts then return end
-            for i = #parts, 1, -1 do
-                local part = parts[i]
-                if not part.Parent then
-                    table.remove(parts, i)
-                elseif part.CanCollide then
-                    part.CanCollide = false
+            local core = Noclip.CoreParts
+            if core then
+                for i = #core, 1, -1 do
+                    local part = core[i]
+                    if not part.Parent then
+                        core[i] = core[#core]
+                        core[#core] = nil
+                    elseif part.CanCollide then
+                        part.CanCollide = false
+                    end
+                end
+            end
+            local now = os.clock()
+            if now >= Noclip.NextExtraSweep then
+                Noclip.NextExtraSweep = now + 0.25
+                local extra = Noclip.ExtraParts
+                if extra then
+                    for i = #extra, 1, -1 do
+                        local part = extra[i]
+                        if not part.Parent then
+                            extra[i] = extra[#extra]
+                            extra[#extra] = nil
+                        elseif part.CanCollide then
+                            part.CanCollide = false
+                        end
+                    end
                 end
             end
         end)
@@ -2030,7 +2465,8 @@ do
         end
         NoclipRestore(Noclip.Saved)
         Noclip.Char = nil
-        Noclip.Parts = nil
+        Noclip.CoreParts = nil
+        Noclip.ExtraParts = nil
         Noclip.Saved = nil
     end
 
@@ -2051,25 +2487,42 @@ do
     local TweenTargetPos = nil
 
     function RJR:IsV4()
-        local char = LocalPlayer.Character
-        local transformed = char and char:FindFirstChild("RaceTransformed")
-        return transformed ~= nil and transformed.Value == true
+        local char = SyncLocalCharCache()
+        if not char then return false end
+        local rt = LocalCharCache.RaceTransformed
+        if rt and rt.Parent == char then
+            return rt.Value == true
+        end
+        local now = os.clock()
+        if now - LocalCharCache.V4CheckAt >= 0.5 then
+            LocalCharCache.V4CheckAt = now
+            rt = char:FindFirstChild("RaceTransformed")
+            LocalCharCache.RaceTransformed = rt
+            return rt ~= nil and rt.Value == true
+        end
+        return false
     end
 
     RJR.AccessorySpeeds = { PilotHelmet = 320, HunterCapeBlack = 300 }
 
     function RJR:Speed()
-        local speed = self:IsV4() and 250 or self.TweenSpeed
-        local char = LocalPlayer.Character
-        if char then
+        local baseSpeed = self:IsV4() and 250 or self.TweenSpeed
+        local char = LocalCharCache.Char
+        if not char then return baseSpeed end
+        local now = os.clock()
+        if now - LocalCharCache.AccCheckAt >= 0.5 then
+            LocalCharCache.AccCheckAt = now
+            local bestAcc = 0
             for name, accSpeed in pairs(self.AccessorySpeeds) do
                 local acc = char:FindFirstChild(name)
-                if acc and acc:IsA("Accessory") and accSpeed > speed then
-                    speed = accSpeed
+                if acc and acc:IsA("Accessory") and accSpeed > bestAcc then
+                    bestAcc = accSpeed
                 end
             end
+            LocalCharCache.AccSpeed = bestAcc
         end
-        return speed
+        local bonus = LocalCharCache.AccSpeed
+        return bonus > baseSpeed and bonus or baseSpeed
     end
 
     function RJR:SnapRange()
@@ -2087,13 +2540,13 @@ do
                 end
             end)
             self.WalkPlane, self.WalkOriginal, self.WalkApplied = nil, nil, nil
-            self.WaterCheckedAt, self.WaterSample = nil, nil
+            self.WaterCheckedAt, self.WaterSampleAt = nil, nil
         end
         if on and plane then
             if self.WalkPlane ~= plane then
                 self.WalkPlane, self.WalkOriginal = plane, plane.Size
                 self.WalkApplied = Vector3.new(plane.Size.X, plane.Size.Y + 32, plane.Size.Z)
-                self.WaterCheckedAt, self.WaterSample = nil, nil
+                self.WaterCheckedAt, self.WaterSampleAt = nil, nil
             end
             if plane.Size ~= self.WalkApplied then
                 plane.Size = self.WalkApplied
@@ -2109,10 +2562,11 @@ do
     end)
 
     function RJR:WaterSurface()
-        if self.WaterCheckedAt and tick() - self.WaterCheckedAt < 1 then
+        local now = os.clock()
+        if self.WaterCheckedAt and now - self.WaterCheckedAt < 1 then
             return self.WaterY, self.WaterPlane
         end
-        self.WaterCheckedAt = tick()
+        self.WaterCheckedAt = now
         local map = Workspace:FindFirstChild("Map")
         local plane = map and map:FindFirstChild("WaterBase-Plane")
         self.WaterPlane = plane and plane:IsA("BasePart") and plane or nil
@@ -2123,9 +2577,13 @@ do
     function RJR:WaterFloor(pos)
         local surface, plane = self:WaterSurface()
         if surface and pos.Y < surface - 80 then return nil end
-        if self.WaterSample and tick() - self.WaterSample.At < 0.15
-            and (Vector3.new(pos.X, 0, pos.Z) - self.WaterSample.Pos).Magnitude < 12 then
-            return self.WaterSample.Floor
+        local now = os.clock()
+        if self.WaterSampleAt and (now - self.WaterSampleAt) < 0.15 then
+            local dx = pos.X - self.WaterSampleX
+            local dz = pos.Z - self.WaterSampleZ
+            if (dx * dx + dz * dz) < 144 then
+                return self.WaterSampleFloor
+            end
         end
         local char = LocalPlayer.Character
         if not self.WaterParams or self.WaterFilterChar ~= char then
@@ -2134,23 +2592,25 @@ do
             self.WaterParams.IgnoreWater = false
             self.WaterFilterChar = char
             local excluded = {}
-            for _, obj in pairs({
-                char,
-                Workspace:FindFirstChild("Characters"),
-                Workspace.CurrentCamera,
-                Workspace:FindFirstChild("_WorldOrigin")
-            }) do
-                excluded[#excluded + 1] = obj
-            end
+            if char then excluded[#excluded + 1] = char end
+            local charsFolder = Workspace:FindFirstChild("Characters")
+            if charsFolder then excluded[#excluded + 1] = charsFolder end
+            local cam = Workspace.CurrentCamera
+            if cam then excluded[#excluded + 1] = cam end
+            local origin = Workspace:FindFirstChild("_WorldOrigin")
+            if origin then excluded[#excluded + 1] = origin end
             self.WaterParams.FilterDescendantsInstances = excluded
         end
         local top = math.max(pos.Y, surface or pos.Y) + 32
         local hit = Workspace:Raycast(Vector3.new(pos.X, top, pos.Z), Vector3.new(0, -160, 0), self.WaterParams)
-        local floor
+        local floor = nil
         if hit and (hit.Material == Enum.Material.Water or hit.Instance == plane) then
             floor = hit.Position.Y + 12
         end
-        self.WaterSample = { At = tick(), Pos = Vector3.new(pos.X, 0, pos.Z), Floor = floor }
+        self.WaterSampleAt = now
+        self.WaterSampleX = pos.X
+        self.WaterSampleZ = pos.Z
+        self.WaterSampleFloor = floor
         return floor
     end
 
@@ -2242,23 +2702,7 @@ do
         end)
     end)
 
-    function RJR.Mover:GetPart()
-        local part = self.Part
-        if part and part.Parent == Workspace then return part end
-        part = Instance.new("Part")
-        part.Name = "RJRBountyTweenPart"
-        part.Size = Vector3.new(1, 1, 1)
-        part.Anchored = true
-        part.CanCollide = false
-        part.CanTouch = false
-        part.CanQuery = false
-        part.CastShadow = false
-        part.Transparency = 1
-        part.Parent = Workspace
-        self.Part = part
-        return part
-    end
-
+    -- Nội suy vị trí thuần trong bộ nhớ Luau (Vector3 stack value), KHÔNG tạo hay ghi Part vào Workspace mỗi frame
     function RJR.Mover:Step(deltaTime)
         local tween = self.Tween
         if not tween or tween.PlaybackState ~= Enum.PlaybackState.Playing then return end
@@ -2269,9 +2713,9 @@ do
             return
         end
 
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local char = SyncLocalCharCache()
+        local hrp = LocalCharCache.HRP
+        local hum = LocalCharCache.Hum
         if not hrp or char ~= self.Char or not hum or hum.Health <= 0 then
             tween:Cancel()
             return
@@ -2281,24 +2725,33 @@ do
             hum.PlatformStand = false
         end
 
-        local part = self:GetPart()
-        if self.LastSet and (hrp.Position - self.LastSet).Magnitude > 35 then
-            part.CFrame = hrp.CFrame
+        local cur = self.CurrentPos or hrp.Position
+        if self.LastSet then
+            local pullDelta = hrp.Position - self.LastSet
+            if pullDelta:Dot(pullDelta) > 1225 then
+                cur = hrp.Position
+            end
         end
+
         local goal = self.Goal
-        local cur = part.Position
-        local delta = goal.Position - cur
+        local goalPos = goal.Position
+        local delta = goalPos - cur
         local dist = delta.Magnitude
         local step = self.Speed * math.min(deltaTime or (1 / 60), self.MaxDt)
-        if dist <= step then
-            part.CFrame = goal
+        local nextPos
+        local nextCF
+        if dist <= step or dist < 1e-4 then
+            nextPos = goalPos
+            nextCF = goal
         else
-            part.CFrame = CFrame.new(cur + delta.Unit * step) * goal.Rotation
+            nextPos = cur + (delta / dist) * step
+            nextCF = goal.Rotation + nextPos
         end
-        hrp.CFrame = part.CFrame
+        self.CurrentPos = nextPos
+        self.LastSet = nextPos
+        hrp.CFrame = nextCF
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
-        self.LastSet = part.Position
     end
 
     function RJR.Mover:Start(hrp, cf, speed)
@@ -2321,8 +2774,12 @@ do
         self.Char = LocalPlayer.Character
         self.Goal = cf
         self.Speed = speed
+        self.CurrentPos = hrp.Position
         self.LastSet = nil
-        self:GetPart().CFrame = hrp.CFrame
+        if self.Part then
+            pcall(function(p) p:Destroy() end, self.Part)
+            self.Part = nil
+        end
         if not self.Conn then
             self.Conn = RunService.Stepped:Connect(function(_, deltaTime)
                 SafeCall(mover.Step, mover, deltaTime)
@@ -2396,35 +2853,51 @@ do
 
     do
         local BoundRemotes = setmetatable({}, { __mode = "k" })
-        local CachedDodgeMap, CachedDodgeAt = nil, 0
+        local CachedDodgeLookup, CachedDodgeAt = nil, 0
 
         local function BuildDodgeLookup()
             local now = os.clock()
             if now - CachedDodgeAt < 3 then
-                return CachedDodgeMap
+                return CachedDodgeLookup
             end
             CachedDodgeAt = now
 
             local list = Settings.DodgeSkills
             if type(list) ~= "table" or next(list) == nil then
-                CachedDodgeMap = nil
+                CachedDodgeLookup = nil
                 return nil
             end
-            local map = {}
+            local direct = {}
+            local prefix = {}
+            local hasAny = false
             for k, v in pairs(list) do
                 local entry = (type(v) == "string" and v) or (v == true and type(k) == "string" and k) or nil
                 if entry and entry ~= "" then
-                    map[entry:lower()] = true
+                    local low = entry:lower()
+                    direct[low] = true
+                    hasAny = true
+                    local dotPos = low:find(".", 1, true)
+                    if dotPos and dotPos > 1 and dotPos < #low then
+                        local pfx = low:sub(1, dotPos - 1)
+                        local sfx = low:sub(dotPos + 1)
+                        local bucket = prefix[pfx]
+                        if not bucket then
+                            bucket = {}
+                            prefix[pfx] = bucket
+                        end
+                        bucket[sfx] = true
+                    end
                 end
             end
-            CachedDodgeMap = next(map) and map or nil
-            return CachedDodgeMap
+            CachedDodgeLookup = hasAny and { Direct = direct, Prefix = prefix } or nil
+            return CachedDodgeLookup
         end
 
         local function ExtractPosition(val)
-            if typeof(val) == "Vector3" then return val end
-            if typeof(val) == "CFrame" then return val.Position end
-            if typeof(val) == "Instance" then
+            local tv = typeof(val)
+            if tv == "Vector3" then return val end
+            if tv == "CFrame" then return val.Position end
+            if tv == "Instance" then
                 if val:IsA("BasePart") then return val.Position end
                 if val:IsA("Model") then
                     local root = val:FindFirstChild("HumanoidRootPart") or val.PrimaryPart
@@ -2439,8 +2912,9 @@ do
 
         local function IsSelfCaster(val)
             if not val then return false end
-            if val == LocalPlayer or val == LocalPlayer.Character then return true end
-            if typeof(val) == "Instance" and LocalPlayer.Character and val:IsDescendantOf(LocalPlayer.Character) then
+            local myChar = LocalCharCache.Char or LocalPlayer.Character
+            if val == LocalPlayer or val == myChar then return true end
+            if typeof(val) == "Instance" and myChar and val:IsDescendantOf(myChar) then
                 return true
             end
             if type(val) == "string" and val == LocalPlayer.Name then return true end
@@ -2450,13 +2924,12 @@ do
         local CASTER_KEYS = { "Character", "Caster", "Owner", "Player", "User", "Source" }
         local POS_KEYS = { "CFrame", "Position", "Pos", "Origin", "Start", "Root", "Part" }
 
-        local function MatchDodgeEvent(...)
-            local lookup = BuildDodgeLookup()
-            if not lookup then return false, nil end
-
+        local function MatchDodgeEvent(lookup, ...)
             local n = select("#", ...)
             if n == 0 then return false, nil end
 
+            local direct = lookup.Direct
+            local prefix = lookup.Prefix
             local matched = false
             local originPos = nil
             local arg1 = select(1, ...)
@@ -2464,9 +2937,26 @@ do
 
             if type(arg1) == "string" then
                 local a1 = arg1:lower()
-                if lookup[a1] then matched = true end
-                if not matched and type(arg2) == "string" then
-                    if lookup[a1 .. "." .. arg2:lower()] then matched = true end
+                if direct[a1] then
+                    matched = true
+                elseif type(arg2) == "string" then
+                    local subMap = prefix[a1]
+                    if subMap and subMap[arg2:lower()] then
+                        matched = true
+                    end
+                end
+            end
+
+            local hasTableArg = false
+            if not matched then
+                for i = 1, n do
+                    if type(select(i, ...)) == "table" then
+                        hasTableArg = true
+                        break
+                    end
+                end
+                if not hasTableArg then
+                    return false, nil
                 end
             end
 
@@ -2477,13 +2967,19 @@ do
 
                 if type(v) == "table" then
                     for _, key in ipairs(CASTER_KEYS) do
-                        if IsSelfCaster(v[key]) then return false, nil end
-                        if not originPos then originPos = ExtractPosition(v[key]) end
+                        local cv = v[key]
+                        if cv ~= nil then
+                            if IsSelfCaster(cv) then return false, nil end
+                            if not originPos then originPos = ExtractPosition(cv) end
+                        end
                     end
                     if not originPos then
                         for _, key in ipairs(POS_KEYS) do
-                            originPos = ExtractPosition(v[key])
-                            if originPos then break end
+                            local pv = v[key]
+                            if pv ~= nil then
+                                originPos = ExtractPosition(pv)
+                                if originPos then break end
+                            end
                         end
                     end
                     if not matched then
@@ -2491,13 +2987,16 @@ do
                         local sub = v.Skill or v.Action or v.SubEffect or v.Type or v.Move
                         if type(eff) == "string" then
                             local el = eff:lower()
-                            if lookup[el] then
+                            if direct[el] then
                                 matched = true
-                            elseif type(sub) == "string" and lookup[el .. "." .. sub:lower()] then
-                                matched = true
+                            elseif type(sub) == "string" then
+                                local subMap = prefix[el]
+                                if subMap and subMap[sub:lower()] then
+                                    matched = true
+                                end
                             end
                         end
-                        if not matched and type(sub) == "string" and lookup[sub:lower()] then
+                        if not matched and type(sub) == "string" and direct[sub:lower()] then
                             matched = true
                         end
                     end
@@ -2551,7 +3050,9 @@ do
             pcall(function()
                 obj.OnClientEvent:Connect(function(...)
                     if not Settings.AutoBounty or tick() < FXDodge.CooldownUntil then return end
-                    local hit, pos = MatchDodgeEvent(...)
+                    local lookup = BuildDodgeLookup()
+                    if not lookup then return end
+                    local hit, pos = MatchDodgeEvent(lookup, ...)
                     if hit then
                         TriggerDodge(pos)
                     end
@@ -4644,11 +5145,22 @@ do
         if best and limit and best <= limit then return best end
         local enemies = Workspace:FindFirstChild("Enemies")
         if enemies then
+            local limitSq = limit and (limit * limit) or nil
             for _, model in ipairs(enemies:GetChildren()) do
-                local hum = model:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0 then
-                    best = ConsiderEnemy(model:FindFirstChild("HumanoidRootPart"), myPos, best, myHRP)
-                    if best and limit and best <= limit then break end
+                local hrp = model:FindFirstChild("HumanoidRootPart")
+                if hrp and hrp ~= myHRP then
+                    local d = hrp.Position - myPos
+                    local dSq = d:Dot(d)
+                    if not limitSq or dSq <= limitSq then
+                        local hum = model:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0 then
+                            local dist = math.sqrt(dSq)
+                            if not best or dist < best then
+                                best = dist
+                            end
+                            if limit and best <= limit then break end
+                        end
+                    end
                 end
             end
         end
@@ -4791,6 +5303,10 @@ do
     local FleeGravity = false
     local FleeGravityRetry = 0
 
+    local FLEE_COLOR_WHITE = Color3.new(1, 1, 1)
+    local FLEE_CD_EMPTY_A = UDim2.new(0, 0, 1, -1)
+    local FLEE_CD_EMPTY_B = UDim2.new(1, 0, 1, -1)
+
     local function IsGravityFReady(tool)
         if not tool then return false end
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
@@ -4820,8 +5336,9 @@ do
         local cd = frame:FindFirstChild("Cooldown")
         if not title or not cd then return true end
 
-        local white = title.TextColor3 == Color3.new(1, 1, 1)
-        local empty = cd.Size == UDim2.new(0, 0, 1, -1) or cd.Size == UDim2.new(1, 0, 1, -1)
+        local white = title.TextColor3 == FLEE_COLOR_WHITE
+        local cdSize = cd.Size
+        local empty = cdSize == FLEE_CD_EMPTY_A or cdSize == FLEE_CD_EMPTY_B
         return white and empty
     end
 
@@ -5056,45 +5573,89 @@ local SendSkillKey
 local StartSkillLoop
 
 do
+    local SKILL_COLOR_WHITE = Color3.new(1, 1, 1)
+    local SKILL_CD_EMPTY_A = UDim2.new(0, 0, 1, -1)
+    local SKILL_CD_EMPTY_B = UDim2.new(1, 0, 1, -1)
+    local EMPTY_SKILL_LIST = {}
+    local ZERO_CLICK_VEC = Vector2.new(0, 0)
+
+    local CachedSkillUI = nil
+    local CachedSkillUICheckAt = 0
+    local SkillHolderMemo = setmetatable({}, { __mode = "k" })
+    local PortalToolMemo = setmetatable({}, { __mode = "k" })
+    local PortalPlayerCached = false
+    local PortalPlayerCheckAt = 0
+    local PortalFilteredCache = {}
+    local PortalFilteredSrc = nil
+    local PortalFilteredLen = -1
+
     local function GetSkillUI()
+        if CachedSkillUI and CachedSkillUI.Parent then
+            return CachedSkillUI
+        end
+        local now = os.clock()
+        if now - CachedSkillUICheckAt < 0.25 then
+            return nil
+        end
+        CachedSkillUICheckAt = now
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local main = pg and pg:FindFirstChild("Main")
-        return main and main:FindFirstChild("Skills")
+        CachedSkillUI = main and main:FindFirstChild("Skills") or nil
+        return CachedSkillUI
     end
 
     local function IsPortalFruit(tool)
         if tool and tool:IsA("Tool") and tool.ToolTip == "Blox Fruit" then
-            if tool.Name:lower():find("portal", 1, true) then return true end
-            local orig = tool:GetAttribute("OriginalName")
-            if type(orig) == "string" and orig:lower():find("portal", 1, true) then return true end
+            local memo = PortalToolMemo[tool]
+            if memo ~= nil then
+                return memo
+            end
+            local isP = false
+            if tool.Name:lower():find("portal", 1, true) then
+                isP = true
+            else
+                local orig = tool:GetAttribute("OriginalName")
+                if type(orig) == "string" and orig:lower():find("portal", 1, true) then
+                    isP = true
+                end
+            end
+            PortalToolMemo[tool] = isP
+            if isP then return true end
         end
-        local fruitName = tostring(GetPlayerFruitName(LocalPlayer) or ""):lower()
-        return fruitName:find("portal", 1, true) ~= nil
+        local now = os.clock()
+        if now - PortalPlayerCheckAt >= 2.0 then
+            PortalPlayerCheckAt = now
+            local fruitName = tostring(GetPlayerFruitName(LocalPlayer) or ""):lower()
+            PortalPlayerCached = fruitName:find("portal", 1, true) ~= nil
+        end
+        return PortalPlayerCached
     end
 
     local function SkillList(weaponTip, tool)
         if Settings.V4Only[weaponTip] then
-            local char = LocalPlayer.Character
-            local v4 = char and char:FindFirstChild("RaceTransformed")
-            if not v4 or v4.Value ~= true then return {} end
+            if not RJR:IsV4() then return EMPTY_SKILL_LIST end
         end
-        if weaponTip == "Melee" then return Settings.MeleeSkills or {} end
-        if weaponTip == "Sword" then return Settings.SwordSkills or {} end
+        if weaponTip == "Melee" then return Settings.MeleeSkills or EMPTY_SKILL_LIST end
+        if weaponTip == "Sword" then return Settings.SwordSkills or EMPTY_SKILL_LIST end
         if weaponTip == "Blox Fruit" then
-            local list = Settings.FruitSkills or {}
+            local list = Settings.FruitSkills or EMPTY_SKILL_LIST
             if IsPortalFruit(tool) then
-                local filtered = {}
-                for _, k in ipairs(list) do
-                    if string.upper(tostring(k)) ~= "V" then
-                        filtered[#filtered + 1] = k
+                if list ~= PortalFilteredSrc or #list ~= PortalFilteredLen then
+                    PortalFilteredSrc = list
+                    PortalFilteredLen = #list
+                    table.clear(PortalFilteredCache)
+                    for _, k in ipairs(list) do
+                        if string.upper(tostring(k)) ~= "V" then
+                            PortalFilteredCache[#PortalFilteredCache + 1] = k
+                        end
                     end
                 end
-                return filtered
+                return PortalFilteredCache
             end
             return list
         end
-        if weaponTip == "Gun" then return Settings.GunSkills or {} end
-        return {}
+        if weaponTip == "Gun" then return Settings.GunSkills or EMPTY_SKILL_LIST end
+        return EMPTY_SKILL_LIST
     end
 
     local function HoldTime(weaponTip, key)
@@ -5109,14 +5670,22 @@ do
         local title = frame:FindFirstChild("Title")
         local cd = frame:FindFirstChild("Cooldown")
         if not title or not cd then return false end
-        local white = title.TextColor3 == Color3.new(1, 1, 1)
-        local empty = cd.Size == UDim2.new(0, 0, 1, -1) or cd.Size == UDim2.new(1, 0, 1, -1)
+        local white = title.TextColor3 == SKILL_COLOR_WHITE
+        local cdSize = cd.Size
+        local empty = cdSize == SKILL_CD_EMPTY_A or cdSize == SKILL_CD_EMPTY_B
         return white and empty
     end
 
     local function FindSkillHolder(ui, tool)
+        local memo = SkillHolderMemo[tool]
+        if memo and memo.Parent == ui then
+            return memo
+        end
         local holder = ui:FindFirstChild(tool.Name)
-        if holder then return holder end
+        if holder then
+            SkillHolderMemo[tool] = holder
+            return holder
+        end
         local char = LocalPlayer.Character
         local backpack = LocalPlayer:FindFirstChild("Backpack")
         local loose = nil
@@ -5125,12 +5694,16 @@ do
             local item = (char and char:FindFirstChild(name))
                 or (backpack and backpack:FindFirstChild(name))
             if item and item:IsA("Tool") and item.ToolTip == tool.ToolTip then
+                SkillHolderMemo[tool] = child
                 return child
             end
             if not loose and #name >= 4
                 and (string.find(tool.Name, name, 1, true) or string.find(name, tool.Name, 1, true)) then
                 loose = child
             end
+        end
+        if loose then
+            SkillHolderMemo[tool] = loose
         end
         return loose
     end
@@ -5143,18 +5716,19 @@ do
         if not ui then return nil end
         local holder = FindSkillHolder(ui, tool)
         if not holder then return "prep" end
-        local ready = {}
+        local ready = nil
         local now = tick()
+        local isPortal = weaponTip == "Blox Fruit" and IsPortalFruit(tool)
         for _, key in ipairs(SkillList(weaponTip, tool)) do
-            if weaponTip == "Blox Fruit" and string.upper(tostring(key)) == "V" and IsPortalFruit(tool) then
+            if isPortal and string.upper(tostring(key)) == "V" then
                 continue
             end
             local frame = holder:FindFirstChild(key)
             if frame and frame:IsA("Frame") then
                 local title = frame:FindFirstChild("Title")
                 local titleText = title and title.Text
-                local isTransform = (type(titleText) == "string" and string.find(titleText, "Transformation"))
-                    or string.find(frame.Name, "Transformation")
+                local isTransform = (type(titleText) == "string" and string.find(titleText, "Transformation", 1, true))
+                    or string.find(frame.Name, "Transformation", 1, true)
                 local gapOk = true
                 if isTransform then
                     local lastAt = TransformGuard.Last[weaponTip .. key]
@@ -5162,11 +5736,13 @@ do
                 end
                 if gapOk and SkillFrameReady(frame) then
                     if isTransform then TransformGuard.Last[weaponTip .. key] = now end
+                    if not ready then ready = {} end
                     ready[#ready + 1] = key
                 end
             end
         end
-        return ready
+        return ready or EMPTY_SKILL_LIST
+    end
     end
 
     local function UpdatePredictedSkillAim(root)
@@ -5214,13 +5790,14 @@ do
     end
 
     local LastM1Time = 0
+    local function TriggerVirtualM1Inner()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton1(ZERO_CLICK_VEC)
+    end
     local function FastM1Weave(dist)
         if dist > 30 or tick() - LastM1Time < 0.16 then return end
         LastM1Time = tick()
-        pcall(function()
-            VirtualUser:CaptureController()
-            VirtualUser:ClickButton1(Vector2.new(0, 0))
-        end)
+        pcall(TriggerVirtualM1Inner)
     end
 
     local SkillCastToken = 0
@@ -5860,6 +6437,7 @@ do
     end)
 
     local M1_RANGE = 85
+    local M1_RANGE_SQ = M1_RANGE * M1_RANGE
 
     local function IsAttackSuppressed()
         return not Settings.AutoBounty
@@ -5871,79 +6449,107 @@ do
             or IsWeaponLocked()
     end
 
-    local function AddAttackTarget(list, seen, model, myPos)
-        if not model or seen[model] then return end
-        local root = model:FindFirstChild("HumanoidRootPart")
-        local hum = model:FindFirstChildOfClass("Humanoid")
-        if not root or not hum or hum.Health <= 0 then return end
-        if (root.Position - myPos).Magnitude > M1_RANGE then return end
-        seen[model] = true
-        list[#list + 1] = { Model = model, Root = root, Head = model:FindFirstChild("Head") or root }
-    end
+    -- Tiền cấp phát cấu trúc hitList cho nhánh 1 mục tiêu PvP (0 cấp phát bảng & closure mỗi nhát chém)
+    local SingleHitPair = { nil, nil }
+    local SingleHitList = { SingleHitPair }
+    local CachedTargetCharForHead = nil
+    local CachedTargetHead = nil
+    local MultiHitList = {}
+    local MultiSeen = {}
 
-    local function GetAttackTargets()
+    local function ResolveFastAttackPayload()
         local myRoot = GetHRP(LocalPlayer)
-        if not myRoot then return {} end
+        if not myRoot then return nil, nil end
         local myPos = myRoot.Position
-        local myChar = LocalPlayer.Character
-        local targets, seen = {}, {}
+        local myChar = LocalCharCache.Char or LocalPlayer.Character
 
-        if CurrentTargetRoot and CurrentTargetRoot.Parent and CurrentTarget and CurrentTarget.Character then
-            AddAttackTarget(targets, seen, CurrentTarget.Character, myPos)
-            if #targets > 0 then return targets end
-        end
-
-        local chars = Workspace:FindFirstChild("Characters")
-        if chars then
-            for _, model in ipairs(chars:GetChildren()) do
-                if model ~= myChar then
-                    AddAttackTarget(targets, seen, model, myPos)
+        local tRoot = CurrentTargetRoot
+        local tChar = CurrentTarget and CurrentTarget.Character
+        if tRoot and tRoot.Parent == tChar and tChar then
+            local d = tRoot.Position - myPos
+            if d:Dot(d) <= M1_RANGE_SQ then
+                local hum = tChar:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
+                    if CachedTargetCharForHead ~= tChar or not CachedTargetHead or CachedTargetHead.Parent ~= tChar then
+                        CachedTargetCharForHead = tChar
+                        CachedTargetHead = tChar:FindFirstChild("Head") or tRoot
+                    end
+                    SingleHitPair[1] = tChar
+                    SingleHitPair[2] = tRoot
+                    return CachedTargetHead, SingleHitList
                 end
             end
         end
-        return targets
+
+        local chars = Workspace:FindFirstChild("Characters")
+        if not chars then return nil, nil end
+
+        table.clear(MultiHitList)
+        table.clear(MultiSeen)
+        local mainHead = nil
+
+        for _, model in ipairs(chars:GetChildren()) do
+            if model ~= myChar and not MultiSeen[model] then
+                local root = model:FindFirstChild("HumanoidRootPart")
+                if root then
+                    local d = root.Position - myPos
+                    if d:Dot(d) <= M1_RANGE_SQ then
+                        local hum = model:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0 then
+                            MultiSeen[model] = true
+                            if not mainHead then
+                                mainHead = model:FindFirstChild("Head") or root
+                            end
+                            MultiHitList[#MultiHitList + 1] = { model, root }
+                        end
+                    end
+                end
+            end
+        end
+
+        if not mainHead then return nil, nil end
+        return mainHead, MultiHitList
     end
 
     local CachedSeedValue, CachedSeedTime = 1, 0
     local CachedEncTs, CachedEncName = -1, nil
 
+    local function FirePrimaryFastAttack(mainHead, hitList)
+        AttackState.AttackRemote:FireServer(0)
+        AttackState.HitRemote:FireServer(mainHead, hitList)
+    end
+
+    local function FireEncryptedFastAttack(mainHead, hitList)
+        local now = os.clock()
+        if AttackState.Seed and (now - CachedSeedTime) > 15 then
+            CachedSeedValue = AttackState.Seed:InvokeServer() or 1
+            CachedSeedTime = now
+        end
+        local encryptedId = bit32.bxor(AttackState.FoundRemoteId + 909090, CachedSeedValue * 2)
+        local timestamp = math.floor(Workspace:GetServerTimeNow() / 10 % 10) + 1
+        if timestamp ~= CachedEncTs then
+            CachedEncTs = timestamp
+            CachedEncName = string.gsub("RE/RegisterHit", ".", function(c)
+                return string.char(bit32.bxor(string.byte(c), timestamp))
+            end)
+        end
+        AttackState.FoundRemote:FireServer(CachedEncName, encryptedId, mainHead, hitList)
+    end
+
     local function PerformFastAttack()
-        local char = LocalPlayer.Character
+        local char = SyncLocalCharCache()
         if not char then return end
         if not (char:FindFirstChildOfClass("Tool") or char:FindFirstChild("EquippedWeapon")) then return end
-        local targets = GetAttackTargets()
-        if #targets == 0 then return end
+        local mainHead, hitList = ResolveFastAttackPayload()
+        if not mainHead or not hitList then return end
         if not AttackState.AttackRemote then
             AttackState.AttackRemote = Net:WaitForChild("RE/RegisterAttack")
             AttackState.HitRemote = Net:WaitForChild("RE/RegisterHit")
             AttackState.Seed = Net:FindFirstChild("seed")
         end
-        local mainTarget = targets[1]
-        local hitList = {}
-        for _, target in ipairs(targets) do
-            hitList[#hitList + 1] = { target.Model, target.Root }
-        end
-        pcall(function()
-            AttackState.AttackRemote:FireServer(0)
-            AttackState.HitRemote:FireServer(mainTarget.Head, hitList)
-        end)
+        pcall(FirePrimaryFastAttack, mainHead, hitList)
         if AttackState.FoundRemote and AttackState.FoundRemoteId then
-            pcall(function()
-                local now = os.clock()
-                if AttackState.Seed and (now - CachedSeedTime) > 15 then
-                    CachedSeedValue = AttackState.Seed:InvokeServer() or 1
-                    CachedSeedTime = now
-                end
-                local encryptedId = bit32.bxor(AttackState.FoundRemoteId + 909090, CachedSeedValue * 2)
-                local timestamp = math.floor(Workspace:GetServerTimeNow() / 10 % 10) + 1
-                if timestamp ~= CachedEncTs then
-                    CachedEncTs = timestamp
-                    CachedEncName = string.gsub("RE/RegisterHit", ".", function(c)
-                        return string.char(bit32.bxor(string.byte(c), timestamp))
-                    end)
-                end
-                AttackState.FoundRemote:FireServer(CachedEncName, encryptedId, mainTarget.Head, hitList)
-            end)
+            pcall(FireEncryptedFastAttack, mainHead, hitList)
         end
     end
 
@@ -5961,23 +6567,7 @@ do
     end)
 
     local function GetPlayerFruit()
-        local char = LocalPlayer.Character
-        if char then
-            for _, tool in ipairs(char:GetChildren()) do
-                if tool:IsA("Tool") and tool.ToolTip == "Blox Fruit" then
-                    return tool
-                end
-            end
-        end
-        local backpack = LocalPlayer:FindFirstChild("Backpack")
-        if backpack then
-            for _, tool in ipairs(backpack:GetChildren()) do
-                if tool:IsA("Tool") and tool.ToolTip == "Blox Fruit" then
-                    return tool
-                end
-            end
-        end
-        return nil
+        return FindWeaponTool("Blox Fruit")
     end
 
     local function GetMaxCombo(tool)
@@ -5995,6 +6585,12 @@ do
         return 5
     end
 
+    local VOID_M1_DIRECTION = Vector3.new(9e30, 9e30, 9e30)
+
+    local function CallFruitLeftClick(remote, dir, combo)
+        remote:FireServer(dir, combo, true)
+    end
+
     task.spawn(function()
         while true do
             if not Settings.FruitM1 or IsAttackSuppressed() then
@@ -6007,16 +6603,15 @@ do
             local myRoot = GetHRP(LocalPlayer)
             if not root or not root.Parent or not myRoot then continue end
             local delta = root.Position - myRoot.Position
-            if delta.Magnitude > M1_RANGE or delta.Magnitude < 0.01 then continue end
+            local dSq = delta:Dot(delta)
+            if dSq > M1_RANGE_SQ or dSq < 0.0001 then continue end
 
             local fruit = GetPlayerFruit()
             local remote = fruit and fruit:FindFirstChild("LeftClickRemote")
             if not remote then continue end
 
-            local dir = delta.Unit
-            pcall(function()
-                remote:FireServer(dir, 1, true)
-            end)
+            local dir = delta / math.sqrt(dSq)
+            pcall(CallFruitLeftClick, remote, dir, 1)
         end
     end)
 
@@ -6032,9 +6627,7 @@ do
             local remote = fruit and fruit:FindFirstChild("LeftClickRemote")
             if not remote then continue end
             local maxCombo = GetMaxCombo(fruit)
-            pcall(function()
-                remote:FireServer(Vector3.new(9e30, 9e30, 9e30), maxCombo, true)
-            end)
+            pcall(CallFruitLeftClick, remote, VOID_M1_DIRECTION, maxCombo)
         end
     end)
 
@@ -6042,6 +6635,9 @@ do
         Ready = false,
         ShootFunc = nil,
         Index = nil,
+        Validator2 = nil,
+        ShootRemote = nil,
+        HitBuf = { nil },
         Limbs = {
             "Head", "UpperTorso", "LowerTorso",
             "LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm",
@@ -6067,8 +6663,10 @@ do
                     if Dragon.ShootFunc then break end
                 end
             end
+            Dragon.Validator2 = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Validator2")
+            Dragon.ShootRemote = Net:WaitForChild("RE/ShootGunEvent")
         end)
-        if ok and Dragon.ShootFunc then
+        if ok and Dragon.ShootFunc and Dragon.Validator2 and Dragon.ShootRemote then
             Dragon.Ready = true
         end
     end
@@ -6092,8 +6690,9 @@ do
         debug.setupvalue(Dragon.ShootFunc, idx.u24, u24)
         debug.setupvalue(Dragon.ShootFunc, idx.u25, u25)
         debug.setupvalue(Dragon.ShootFunc, idx.u26, u26)
-        ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Validator2"):FireServer(math.floor(u80 / u23 * 16777215), u26)
-        Net:WaitForChild("RE/ShootGunEvent"):FireServer(pos, { hit })
+        Dragon.HitBuf[1] = hit
+        Dragon.Validator2:FireServer(math.floor(u80 / u23 * 16777215), u26)
+        Dragon.ShootRemote:FireServer(pos, Dragon.HitBuf)
     end
 
     task.spawn(function()
@@ -6119,8 +6718,15 @@ do
             end
             local targetRoot = CurrentTargetRoot
             local myRoot = GetHRP(LocalPlayer)
-            if not targetRoot or not targetRoot.Parent or not myRoot then continue end
-            if (targetRoot.Position - myRoot.Position).Magnitude > 450 then continue end
+            if not targetRoot or not targetRoot.Parent or not myRoot then
+                task.wait(0.12)
+                continue
+            end
+            local d = targetRoot.Position - myRoot.Position
+            if d:Dot(d) > 202500 then
+                task.wait(0.12)
+                continue
+            end
             FireDragonShot(targetRoot.Position, targetRoot)
         end
     end)
@@ -6310,10 +6916,19 @@ do
         if not container then return end
         task.spawn(function()
             pcall(function()
-                local list = container:GetDescendants()
-                for i = 1, #list do
-                    CheckAndDestroyLava(list[i])
-                    if i % 512 == 0 then task.wait() end
+                local t0 = os.clock()
+                for _, island in ipairs(container:GetChildren()) do
+                    CheckAndDestroyLava(island)
+                    if island.Parent then
+                        local list = island:GetDescendants()
+                        for i = 1, #list do
+                            CheckAndDestroyLava(list[i])
+                            if i % 256 == 0 and (os.clock() - t0) >= 0.0012 then
+                                task.wait()
+                                t0 = os.clock()
+                            end
+                        end
+                    end
                 end
             end)
         end)
@@ -6420,8 +7035,11 @@ do
         return objects
     end
 
+    local RenderPartsBuf = {}
+
     local function render(player, objects, humanoid, root, myRoot, size)
-        local parts = {}
+        local parts = RenderPartsBuf
+        table.clear(parts)
 
         if Settings.ESP_ShowLevel then
             parts[#parts + 1] = '<font color="#FFD97A">Lv.' .. tostring(GetLevel(player) or "???") .. '</font>'
@@ -6756,7 +7374,9 @@ if Settings.AutoLoadConfig then
         end
         ConfigLoading = false
         TeamConfigReady = true
+        if RebuildTargetFilterCaches then RebuildTargetFilterCaches() end
         Stay.Performance:SetEnabled(Settings.FPSBoost)
+        if SyncOptionalVisualLoops then SyncOptionalVisualLoops() end
         local ok, snapshot = pcall(function() return HttpService:JSONEncode(Settings) end)
         if ok then LastSavedSnapshot = snapshot end
     end)
@@ -6766,7 +7386,9 @@ else
         ApplyConfigTable(InjectedConfig)
     end
     TeamConfigReady = true
+    if RebuildTargetFilterCaches then RebuildTargetFilterCaches() end
     Stay.Performance:SetEnabled(Settings.FPSBoost)
+    if SyncOptionalVisualLoops then SyncOptionalVisualLoops() end
     if Settings.AutoSaveConfig then
         SaveConfig(true)
         local ok, snapshot = pcall(function() return HttpService:JSONEncode(Settings) end)
