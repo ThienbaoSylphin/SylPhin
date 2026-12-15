@@ -685,9 +685,7 @@ do
         ChestModels = true
     }
 
-    local TRACKED_CLASSES = {
-        SurfaceAppearance = true
-    }
+    local TRACKED_CLASSES = {}
     for k in pairs(VFX_CLASSES) do TRACKED_CLASSES[k] = true end
     for k in pairs(PART_CLASSES) do TRACKED_CLASSES[k] = true end
     for k in pairs(DECAL_CLASSES) do TRACKED_CLASSES[k] = true end
@@ -780,57 +778,35 @@ do
         pcall(DisableVFXInner, obj)
     end
 
+    -- Chỉ tắt VFX hạt/đèn/âm thanh trên Entity & Map (KHÔNG đổi Material/TextureID/CastShadow hàng vạn Part gây rebuild FastCluster lag 1-4s)
     local function OptimizeEntityVisualInner(obj)
         local cls = obj.ClassName
         if VFX_CLASSES[cls] then
             if not (cls == "Highlight" and obj.Name == "ESP_Highlight") then
                 DisableVFXInner(obj)
             end
-        elseif PART_CLASSES[cls] then
-            if obj.CastShadow then obj.CastShadow = false end
-            if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
-            local mat = obj.Material
-            if mat ~= SMOOTH_PLASTIC and mat ~= FORCE_FIELD_MATERIAL then
-                obj.Material = SMOOTH_PLASTIC
-            end
         end
     end
 
     local function OptimizeEntityVisual(obj)
-        pcall(OptimizeEntityVisualInner, obj)
+        if VFX_CLASSES[obj.ClassName] then
+            pcall(OptimizeEntityVisualInner, obj)
+        end
     end
 
-    -- Tối ưu GPU cho Map: tắt sạch PBR SurfaceAppearance, Texture, Decal, Bóng đổ, Đèn/Hạt trên đảo (giữ 100% va chạm & hình khối)
     local function OptimizeMapVisualInner(obj)
         local cls = obj.ClassName
-        if PART_CLASSES[cls] then
-            if obj.CastShadow then obj.CastShadow = false end
-            if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
-            if obj.Name ~= "WaterBase-Plane" then
-                local mat = obj.Material
-                if mat ~= WATER_MATERIAL and mat ~= SMOOTH_PLASTIC then
-                    obj.Material = SMOOTH_PLASTIC
-                end
-            end
-            if cls == "MeshPart" and obj.TextureID ~= "" then
-                obj.TextureID = ""
-            end
-        elseif DECAL_CLASSES[cls] then
-            if obj.Transparency < 1 then obj.Transparency = 1 end
-            if obj.Texture ~= "" then obj.Texture = "" end
-        elseif MESH_CLASSES[cls] then
-            if obj.TextureId ~= "" then obj.TextureId = "" end
-        elseif VFX_CLASSES[cls] then
+        if VFX_CLASSES[cls] then
             if not (cls == "Highlight" and obj.Name == "ESP_Highlight") then
                 DisableVFXInner(obj)
             end
-        elseif cls == "SurfaceAppearance" then
-            obj:Destroy()
         end
     end
 
     local function OptimizeMapVisual(obj)
-        pcall(OptimizeMapVisualInner, obj)
+        if VFX_CLASSES[obj.ClassName] then
+            pcall(OptimizeMapVisualInner, obj)
+        end
     end
 
     -- Chỉ ẩn hiển thị (Transparency + LocalTransparencyModifier = 1), KHÔNG đổi Size/CFrame/CanTouch để giữ 100% hitbox
@@ -1069,31 +1045,66 @@ do
     end
 
     local function SweepLighting(lighting)
-        for _, obj in ipairs(lighting:GetDescendants()) do
+        for _, obj in ipairs(lighting:GetChildren()) do
             ProcessLightingChild(obj)
+            for _, sub in ipairs(obj:GetChildren()) do
+                ProcessLightingChild(sub)
+            end
         end
     end
 
-    -- Chỉ tắt VFX hạt/tia sáng trong template ReplicatedStorage (Effect & FX), KHÔNG hook module Effect
-    local function SweepEffectTemplates(self, runId, budget)
-        for _, folderName in ipairs({ "Effect", "FX" }) do
-            local root = ReplicatedStorage:FindFirstChild(folderName)
-            if root then
-                local t0 = os.clock()
-                local list = root:GetDescendants()
-                for i = 1, #list do
-                    if not self.Enabled or self.RunId ~= runId then return end
-                    local obj = list[i]
-                    if obj and obj.Parent and VFX_CLASSES[obj.ClassName] then
-                        DisableVFX(obj)
-                    end
-                    if i % 160 == 0 and os.clock() - t0 >= budget then
-                        task.wait()
-                        t0 = os.clock()
+    -- Duyệt cây từng bước bằng GetChildren() với ngân sách siêu nhỏ 0.45ms/frame (tránh hoàn toàn GetDescendants() hàng vạn phần tử gây khựng 1-4s khi mới execute)
+    local function WalkTreeBudgeted(self, runId, root, budget, t0, onNode, skipChildPred)
+        if not root or not root.Parent then return t0 end
+        local stack = { root }
+        local top = 1
+        local ops = 0
+        while top > 0 do
+            if not self.Enabled or self.RunId ~= runId then return t0 end
+            local node = stack[top]
+            stack[top] = nil
+            top -= 1
+            if node and node.Parent then
+                if node ~= root then
+                    onNode(node)
+                end
+                if node.Parent then
+                    local children = node:GetChildren()
+                    for i = 1, #children do
+                        local ch = children[i]
+                        if not skipChildPred or not skipChildPred(ch) then
+                            top += 1
+                            stack[top] = ch
+                        end
                     end
                 end
             end
+            ops += 1
+            if ops >= 28 then
+                ops = 0
+                if (os.clock() - t0) >= budget then
+                    task.wait()
+                    t0 = os.clock()
+                end
+            end
         end
+        return t0
+    end
+
+    local function OnFXNodeSweep(obj)
+        if TRACKED_CLASSES[obj.ClassName] then
+            HideSkillVisual(obj, false)
+        end
+    end
+
+    local function OnVFXOnlyNodeSweep(obj)
+        if VFX_CLASSES[obj.ClassName] then
+            DisableVFX(obj)
+        end
+    end
+
+    local function SkipOriginProtected(ch)
+        return ORIGIN_PROTECTED_NAMES[ch.Name] == true
     end
 
     function Boost:StartActiveFXGuard(runId)
@@ -1124,99 +1135,60 @@ do
 
     function Boost:RunInitialSweep(runId)
         task.spawn(function()
+            local microBudget = 0.00045
             RefreshCache()
-            local budget = self.BudgetSec
+            SweepLighting(self.Lighting)
+            task.wait()
+            if not self.Enabled or self.RunId ~= runId then return end
+
             local t0 = os.clock()
 
-            SweepLighting(self.Lighting)
-            SweepEffectTemplates(self, runId, budget)
-
-            -- 1. Ẩn toàn bộ Mesh/Part/Decal/VFX chiêu đang tồn tại trong _WorldOrigin (trừ vùng bảo vệ)
+            -- 1. Ẩn nhanh Mesh/Part/VFX chiêu đang tồn tại sẵn trong _WorldOrigin (số lượng ít, xử lý mượt tức thì)
             local origin = Cache.Origin
             if origin and origin.Parent then
-                for _, child in ipairs(origin:GetChildren()) do
-                    if not self.Enabled or self.RunId ~= runId then return end
-                    if not ORIGIN_PROTECTED_NAMES[child.Name] then
-                        local list = child:GetDescendants()
-                        list[#list + 1] = child
-                        for i = 1, #list do
-                            if not self.Enabled or self.RunId ~= runId then return end
-                            local obj = list[i]
-                            if obj and obj.Parent and TRACKED_CLASSES[obj.ClassName] then
-                                HideSkillVisual(obj, false)
-                            end
-                            if i % 140 == 0 and os.clock() - t0 >= budget then
-                                task.wait()
-                                t0 = os.clock()
-                            end
-                        end
-                    end
-                end
+                t0 = WalkTreeBudgeted(self, runId, origin, microBudget, t0, OnFXNodeSweep, SkipOriginProtected)
             end
 
-            -- 2. Tắt VFX/Highlight/Shadow và tối ưu vật liệu trên nhân vật, quái, NPC, thuyền (giữ nguyên hình dáng nhân vật)
-            for _, folder in ipairs({ Cache.Characters, Cache.Enemies, Cache.NPCs, Cache.Boats, Cache.SeaBeasts }) do
-                if folder and folder.Parent then
-                    local list = folder:GetDescendants()
-                    for i = 1, #list do
-                        if not self.Enabled or self.RunId ~= runId then return end
-                        local obj = list[i]
-                        if obj and obj.Parent then
-                            local cls = obj.ClassName
-                            if VFX_CLASSES[cls] or PART_CLASSES[cls] then
-                                OptimizeEntityVisual(obj)
-                            end
-                        end
-                        if i % 160 == 0 and os.clock() - t0 >= budget then
-                            task.wait()
-                            t0 = os.clock()
-                        end
-                    end
-                end
-            end
-
-            -- 3. Ẩn hiệu ứng Mesh/VFX lẻ trên CurrentCamera và ngoài Workspace (bỏ qua Map & Entity)
+            -- 2. Ẩn hiệu ứng Mesh/VFX lẻ trên CurrentCamera và ngoài Workspace
             for _, top in ipairs(Workspace:GetChildren()) do
                 if not self.Enabled or self.RunId ~= runId then return end
                 if top ~= Cache.Map and top ~= origin and ClassifyZone(top) == "fx" then
-                    local list = top:GetDescendants()
-                    list[#list + 1] = top
-                    for i = 1, #list do
-                        if not self.Enabled or self.RunId ~= runId then return end
-                        local obj = list[i]
-                        if obj and obj.Parent and TRACKED_CLASSES[obj.ClassName] then
-                            HideSkillVisual(obj, false)
-                        end
-                        if i % 140 == 0 and os.clock() - t0 >= budget then
-                            task.wait()
-                            t0 = os.clock()
-                        end
-                    end
+                    OnFXNodeSweep(top)
+                    t0 = WalkTreeBudgeted(self, runId, top, microBudget, t0, OnFXNodeSweep, nil)
                 end
             end
 
-            -- 4. Tối ưu GPU cho Map theo từng đảo nhỏ (chunked per-island, không cấp phát mảng khổng lồ gây khựng)
+            -- Nhường vài frame cho game ổn định hoàn toàn sau khi execute rồi mới quét nền hạt/đèn tồn sẵn
+            task.wait(0.25)
+            if not self.Enabled or self.RunId ~= runId then return end
+            t0 = os.clock()
+
+            -- 3. Tắt VFX hạt/đèn/âm thanh trên nhân vật, quái, NPC, thuyền (không chạm Material/FastCluster)
+            for _, folder in ipairs({ Cache.Characters, Cache.Enemies, Cache.NPCs, Cache.Boats, Cache.SeaBeasts }) do
+                if not self.Enabled or self.RunId ~= runId then return end
+                if folder and folder.Parent then
+                    t0 = WalkTreeBudgeted(self, runId, folder, microBudget, t0, OnVFXOnlyNodeSweep, nil)
+                end
+            end
+
+            -- 4. Tắt VFX template trong ReplicatedStorage (Effect & FX) theo luồng nền 0.45ms/frame
+            for _, folderName in ipairs({ "Effect", "FX" }) do
+                if not self.Enabled or self.RunId ~= runId then return end
+                local root = ReplicatedStorage:FindFirstChild(folderName)
+                if root then
+                    t0 = WalkTreeBudgeted(self, runId, root, microBudget, t0, OnVFXOnlyNodeSweep, nil)
+                end
+            end
+
+            -- 5. Tắt hạt/đèn/thác nước trên Map theo luồng nền siêu nhẹ (0 đụng Geometry/FastCluster)
             local map = Cache.Map
             if map and map.Parent then
                 MapSubtree[map] = true
                 for _, island in ipairs(map:GetChildren()) do
                     if not self.Enabled or self.RunId ~= runId then return end
                     MapSubtree[island] = true
-                    if TRACKED_CLASSES[island.ClassName] then
-                        OptimizeMapVisual(island)
-                    end
-                    local list = island:GetDescendants()
-                    for i = 1, #list do
-                        if not self.Enabled or self.RunId ~= runId then return end
-                        local obj = list[i]
-                        if obj and obj.Parent and TRACKED_CLASSES[obj.ClassName] then
-                            OptimizeMapVisual(obj)
-                        end
-                        if i % 180 == 0 and os.clock() - t0 >= budget then
-                            task.wait()
-                            t0 = os.clock()
-                        end
-                    end
+                    OnVFXOnlyNodeSweep(island)
+                    t0 = WalkTreeBudgeted(self, runId, island, microBudget, t0, OnVFXOnlyNodeSweep, nil)
                 end
             end
         end)
@@ -1240,46 +1212,51 @@ do
         DeferredScheduled = false
 
         if value then
+            local activeRunId = self.RunId
             if type(setfflag) == "function" then
                 pcall(setfflag, self.FlagName, "1500")
             end
 
-            if type(sethiddenproperty) == "function" then
-                if not pcall(sethiddenproperty, self.Lighting, "Technology", Enum.Technology.Compatibility) then
-                    pcall(sethiddenproperty, self.Lighting, "Technology", Enum.Technology.Voxel)
-                end
-            end
-
-            pcall(function()
-                self.Lighting.GlobalShadows = false
-                self.Lighting.ShadowSoftness = 0
-                self.Lighting.FogStart = 9e9
-                self.Lighting.FogEnd = 9e9
-                self.Lighting.Brightness = 1
-                self.Lighting.EnvironmentDiffuseScale = 0
-                self.Lighting.EnvironmentSpecularScale = 0
-            end)
-            pcall(function()
-                local render = settings().Rendering
-                render.QualityLevel = Enum.QualityLevel.Level01
-                render.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
-            end)
-            pcall(function()
-                UserSettings():GetService("UserGameSettings").SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
-            end)
-
-            local terrain = Workspace:FindFirstChildOfClass("Terrain")
-            if terrain then
+            -- Rải các thiết lập engine qua 2 frame để tránh dồn recompile shader + terrain cùng 1 frame khi mới execute
+            task.spawn(function()
+                if not self.Enabled or self.RunId ~= activeRunId then return end
                 pcall(function()
-                    terrain.WaterWaveSize = 0
-                    terrain.WaterWaveSpeed = 0
-                    terrain.WaterReflectance = 0
-                    terrain.WaterTransparency = 1
+                    if self.Lighting.GlobalShadows ~= false then self.Lighting.GlobalShadows = false end
+                    if self.Lighting.ShadowSoftness ~= 0 then self.Lighting.ShadowSoftness = 0 end
+                    self.Lighting.FogStart = 9e9
+                    self.Lighting.FogEnd = 9e9
+                    self.Lighting.EnvironmentDiffuseScale = 0
+                    self.Lighting.EnvironmentSpecularScale = 0
                 end)
                 if type(sethiddenproperty) == "function" then
-                    pcall(sethiddenproperty, terrain, "Decoration", false)
+                    if not pcall(sethiddenproperty, self.Lighting, "Technology", Enum.Technology.Compatibility) then
+                        pcall(sethiddenproperty, self.Lighting, "Technology", Enum.Technology.Voxel)
+                    end
                 end
-            end
+                task.wait()
+                if not self.Enabled or self.RunId ~= activeRunId then return end
+                pcall(function()
+                    local render = settings().Rendering
+                    if render.QualityLevel ~= Enum.QualityLevel.Level01 then
+                        render.QualityLevel = Enum.QualityLevel.Level01
+                    end
+                    if render.MeshPartDetailLevel ~= Enum.MeshPartDetailLevel.Level01 then
+                        render.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
+                    end
+                end)
+                local terrain = Workspace:FindFirstChildOfClass("Terrain")
+                if terrain then
+                    pcall(function()
+                        terrain.WaterWaveSize = 0
+                        terrain.WaterWaveSpeed = 0
+                        terrain.WaterReflectance = 0
+                        terrain.WaterTransparency = 1
+                    end)
+                    if type(sethiddenproperty) == "function" then
+                        pcall(sethiddenproperty, terrain, "Decoration", false)
+                    end
+                end
+            end)
 
             if LocalPlayer.Character then
                 task.spawn(BindCameraOffset, LocalPlayer.Character)
@@ -1292,11 +1269,15 @@ do
             self:RunInitialSweep(self.RunId)
             self:StartActiveFXGuard(self.RunId)
 
-            -- Chặn tức thì mọi Mesh/Part/Decal/Beam/Particle chiêu vừa spawn & tối ưu nhanh chunk Map mới stream
+            -- Chặn tức thì mọi Mesh/Part/Decal/Beam/Particle chiêu vừa spawn (0 đụng Geometry Map)
             TrackBoostConn(Workspace.DescendantAdded:Connect(function(obj)
                 if not self.Enabled then return end
                 local cls = obj.ClassName
                 if not TRACKED_CLASSES[cls] then return end
+                local parent = obj.Parent
+                if parent and MapSubtree[parent] and not VFX_CLASSES[cls] then
+                    return
+                end
                 if obj.Name == "RJRBountyTweenPart" or (cls == "Highlight" and obj.Name == "ESP_Highlight") then
                     return
                 end
@@ -1312,12 +1293,14 @@ do
                 end
 
                 if zone == "map" then
-                    OptimizeMapVisual(obj)
+                    if VFX_CLASSES[cls] then
+                        OptimizeMapVisual(obj)
+                    end
                     return
                 end
 
                 if zone == "entity" then
-                    if VFX_CLASSES[cls] or PART_CLASSES[cls] then
+                    if VFX_CLASSES[cls] then
                         OptimizeEntityVisual(obj)
                     end
                 end
@@ -2203,31 +2186,38 @@ do
             if tick() - lastGlobalScan < 15 then return false end
             lastGlobalScan = tick()
             scans[tool] = { Done = true }
-            local found = 0
-            for _, t in ipairs(getgc(true)) do
-                if type(t) == "table" and rawget(t, "tool") == tool and type(rawget(t, "aim")) == "function"
-                    and type(rawget(t, "remotes")) == "table" then
-                    found = found + 1
-                    local orig = rawget(t, "aim")
-                    if not wrappedSet[t] and not wrappedSet[orig] then
-                        local last = setmetatable({}, { __mode = "k" })
-                        local wrapped = function(self, ...)
-                            if coroutine.isyieldable() then
-                                local th = coroutine.running()
-                                local prev = last[th]
-                                local now = os.clock()
-                                if prev and now - prev < INTERVAL then task.wait(INTERVAL - (now - prev)) end
-                                last[th] = os.clock()
+            task.spawn(function()
+                local gcList = getgc(true)
+                local t0 = os.clock()
+                for idx = 1, #gcList do
+                    local t = gcList[idx]
+                    if type(t) == "table" and rawget(t, "tool") == tool and type(rawget(t, "aim")) == "function"
+                        and type(rawget(t, "remotes")) == "table" then
+                        local orig = rawget(t, "aim")
+                        if not wrappedSet[t] and not wrappedSet[orig] then
+                            local last = setmetatable({}, { __mode = "k" })
+                            local wrapped = function(self, ...)
+                                if coroutine.isyieldable() then
+                                    local th = coroutine.running()
+                                    local prev = last[th]
+                                    local now = os.clock()
+                                    if prev and now - prev < INTERVAL then task.wait(INTERVAL - (now - prev)) end
+                                    last[th] = os.clock()
+                                end
+                                return orig(self, ...)
                             end
-                            return orig(self, ...)
+                            wrappedSet[t] = true
+                            wrappedSet[wrapped] = true
+                            t.aim = wrapped
                         end
-                        wrappedSet[t] = true
-                        wrappedSet[wrapped] = true
-                        t.aim = wrapped
+                    end
+                    if idx % 3500 == 0 and (os.clock() - t0) >= 0.0006 then
+                        task.wait()
+                        t0 = os.clock()
                     end
                 end
-            end
-            return found > 0
+            end)
+            return true
         end
     end
 
@@ -3050,19 +3040,56 @@ do
             end)
         end
 
-        for _, container in ipairs({
+        BindFXRemote(CommE)
+        local fxContainers = {
             ReplicatedStorage:FindFirstChild("Remotes"),
+            Net,
             ReplicatedStorage:FindFirstChild("Effect"),
-            ReplicatedStorage:FindFirstChild("FX"),
-            Net
-        }) do
+            ReplicatedStorage:FindFirstChild("FX")
+        }
+        for _, container in ipairs(fxContainers) do
             if container then
-                for _, child in ipairs(container:GetDescendants()) do
+                for _, child in ipairs(container:GetChildren()) do
                     BindFXRemote(child)
                 end
                 container.DescendantAdded:Connect(BindFXRemote)
             end
         end
+        -- Quét sâu bất đồng bộ theo ngân sách 0.45ms/frame thay vì gọi GetDescendants() đồng bộ trên 20.000 phần tử Effect/FX lúc khởi chạy
+        task.spawn(function()
+            task.wait(0.2)
+            local t0 = os.clock()
+            local ops = 0
+            for _, container in ipairs(fxContainers) do
+                if container and container.Parent then
+                    local stack = { container }
+                    local top = 1
+                    while top > 0 do
+                        local node = stack[top]
+                        stack[top] = nil
+                        top -= 1
+                        if node and node.Parent then
+                            if node ~= container then
+                                BindFXRemote(node)
+                            end
+                            local children = node:GetChildren()
+                            for i = 1, #children do
+                                top += 1
+                                stack[top] = children[i]
+                            end
+                        end
+                        ops += 1
+                        if ops >= 40 then
+                            ops = 0
+                            if (os.clock() - t0) >= 0.00045 then
+                                task.wait()
+                                t0 = os.clock()
+                            end
+                        end
+                    end
+                end
+            end
+        end)
     end
 
     local function ChaseStep()
@@ -3972,8 +3999,13 @@ do
             avatar.BorderSizePixel = 0
             avatar.Parent = avatarWrap
             addCorner(avatar, UDim.new(1, 0))
-            pcall(function()
-                avatar.Image = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+            task.spawn(function()
+                local okThumb, thumbUrl = pcall(function()
+                    return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+                end)
+                if okThumb and avatar and avatar.Parent then
+                    avatar.Image = thumbUrl
+                end
             end)
 
             label(left, "PlayerName", LocalPlayer.Name, UDim2.fromOffset(52, 2), UDim2.fromOffset(182, 20), 15, C.Ink, true)
@@ -6873,19 +6905,42 @@ do
 
     local function SweepLava(container)
         if not container then return end
+        -- Xoá tức thì O(1) các cụm LavaParts cố định đã biết
+        for _, islandName in ipairs({ "CircleIsland", "GhostShipInterior" }) do
+            local isl = container:FindFirstChild(islandName)
+            local lp = isl and isl:FindFirstChild("LavaParts")
+            if lp then pcall(function() lp:Destroy() end) end
+        end
+        -- Quét nền từng bước bằng GetChildren() với ngân sách 0.45ms/frame (KHÔNG gọi GetDescendants() toàn Map gây khựng khi execute)
         task.spawn(function()
+            task.wait(0.4)
             pcall(function()
                 local t0 = os.clock()
-                for _, island in ipairs(container:GetChildren()) do
-                    CheckAndDestroyLava(island)
-                    if island.Parent then
-                        local list = island:GetDescendants()
-                        for i = 1, #list do
-                            CheckAndDestroyLava(list[i])
-                            if i % 256 == 0 and (os.clock() - t0) >= 0.0012 then
-                                task.wait()
-                                t0 = os.clock()
+                local ops = 0
+                local stack = { container }
+                local top = 1
+                while top > 0 do
+                    local node = stack[top]
+                    stack[top] = nil
+                    top -= 1
+                    if node and node.Parent then
+                        if node ~= container then
+                            CheckAndDestroyLava(node)
+                        end
+                        if node.Parent then
+                            local children = node:GetChildren()
+                            for i = 1, #children do
+                                top += 1
+                                stack[top] = children[i]
                             end
+                        end
+                    end
+                    ops += 1
+                    if ops >= 36 then
+                        ops = 0
+                        if (os.clock() - t0) >= 0.00045 then
+                            task.wait()
+                            t0 = os.clock()
                         end
                     end
                 end
