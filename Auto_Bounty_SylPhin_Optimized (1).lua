@@ -1971,14 +1971,6 @@ do
         end
     end
 
-    local CORE_COLLIDE_PARTS = {
-        HumanoidRootPart = true,
-        Head = true,
-        Torso = true,
-        UpperTorso = true,
-        LowerTorso = true
-    }
-
     local function NoclipBind(char)
         NoclipRestore(Noclip.Saved)
         Noclip.Saved = {}
@@ -1990,18 +1982,14 @@ do
         end
         for _, d in ipairs(char:GetDescendants()) do
             if d:IsA("BasePart") then
+                Noclip.Parts[#Noclip.Parts + 1] = d
                 NoclipStrip(d, Noclip.Saved)
-                if CORE_COLLIDE_PARTS[d.Name] then
-                    Noclip.Parts[#Noclip.Parts + 1] = d
-                end
             end
         end
         Noclip.DescConn = char.DescendantAdded:Connect(function(d)
             if d:IsA("BasePart") then
+                Noclip.Parts[#Noclip.Parts + 1] = d
                 NoclipStrip(d, Noclip.Saved)
-                if CORE_COLLIDE_PARTS[d.Name] then
-                    Noclip.Parts[#Noclip.Parts + 1] = d
-                end
             end
         end)
     end
@@ -5190,6 +5178,7 @@ do
         Aim.Pos = CFrame.new(predicted)
     end
 
+    -- Đặt SkillHolding = true trước khi giữ phím và luôn trả về SkillHolding = false kể cả khi lỗi bằng pcall
     SendSkillKey = function(key, hold, root)
         local code = Enum.KeyCode[string.upper(tostring(key or ""))]
         if not code then return false end
@@ -5197,12 +5186,15 @@ do
         SkillHolding = true
         local keyPressed = false
         local ok, err = pcall(function()
-            if root and root.Parent then
-                UpdatePredictedSkillAim(root)
-            end
             VirtualInputManager:SendKeyEvent(true, code, false, game)
             keyPressed = true
-            task.wait(holdSec)
+            local finishAt = tick() + holdSec
+            while tick() < finishAt do
+                if root and root.Parent then
+                    UpdatePredictedSkillAim(root)
+                end
+                task.wait(0.02)
+            end
             if root and root.Parent then
                 UpdatePredictedSkillAim(root)
             end
@@ -5232,7 +5224,6 @@ do
     end
 
     local SkillCastToken = 0
-    local AimHooksChecked = false
 
     local function CastSkill(weaponTip, key, tool)
         if weaponTip == "Blox Fruit" and string.upper(tostring(key)) == "V" and IsPortalFruit(tool) then
@@ -5249,10 +5240,7 @@ do
         LastSkillCastTime = tick()
         LockWeapon("skill", hold + 0.08)
         UpdatePredictedSkillAim(root)
-        if not AimHooksChecked then
-            AimHooksChecked = true
-            InstallAimHooks(tool)
-        end
+        InstallAimHooks(tool)
         local ok = SendSkillKey(key, hold, root)
         task.delay(0.25, function()
             if SkillCastToken == token and not CurrentTargetRoot then
@@ -5883,42 +5871,61 @@ do
             or IsWeaponLocked()
     end
 
-    local ReusableHitEntry = { nil, nil }
-    local ReusableHitList = { ReusableHitEntry }
+    local function AddAttackTarget(list, seen, model, myPos)
+        if not model or seen[model] then return end
+        local root = model:FindFirstChild("HumanoidRootPart")
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if not root or not hum or hum.Health <= 0 then return end
+        if (root.Position - myPos).Magnitude > M1_RANGE then return end
+        seen[model] = true
+        list[#list + 1] = { Model = model, Root = root, Head = model:FindFirstChild("Head") or root }
+    end
+
+    local function GetAttackTargets()
+        local myRoot = GetHRP(LocalPlayer)
+        if not myRoot then return {} end
+        local myPos = myRoot.Position
+        local myChar = LocalPlayer.Character
+        local targets, seen = {}, {}
+
+        if CurrentTargetRoot and CurrentTargetRoot.Parent and CurrentTarget and CurrentTarget.Character then
+            AddAttackTarget(targets, seen, CurrentTarget.Character, myPos)
+            if #targets > 0 then return targets end
+        end
+
+        local chars = Workspace:FindFirstChild("Characters")
+        if chars then
+            for _, model in ipairs(chars:GetChildren()) do
+                if model ~= myChar then
+                    AddAttackTarget(targets, seen, model, myPos)
+                end
+            end
+        end
+        return targets
+    end
 
     local CachedSeedValue, CachedSeedTime = 1, 0
     local CachedEncTs, CachedEncName = -1, nil
 
     local function PerformFastAttack()
-        local target = CurrentTarget
-        local targetChar = target and target.Character
-        local targetRoot = CurrentTargetRoot
-        if not (targetChar and targetRoot and targetRoot.Parent) then return end
-
-        local myChar = LocalPlayer.Character
-        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-        if not myRoot or (targetRoot.Position - myRoot.Position).Magnitude > M1_RANGE then
-            return
-        end
-        if not (myChar:FindFirstChildOfClass("Tool") or myChar:FindFirstChild("EquippedWeapon")) then
-            return
-        end
-        local targetHum = targetChar:FindFirstChildOfClass("Humanoid")
-        if not targetHum or targetHum.Health <= 0 then return end
-
+        local char = LocalPlayer.Character
+        if not char then return end
+        if not (char:FindFirstChildOfClass("Tool") or char:FindFirstChild("EquippedWeapon")) then return end
+        local targets = GetAttackTargets()
+        if #targets == 0 then return end
         if not AttackState.AttackRemote then
             AttackState.AttackRemote = Net:WaitForChild("RE/RegisterAttack")
             AttackState.HitRemote = Net:WaitForChild("RE/RegisterHit")
             AttackState.Seed = Net:FindFirstChild("seed")
         end
-
-        local head = targetChar:FindFirstChild("Head") or targetRoot
-        ReusableHitEntry[1] = targetChar
-        ReusableHitEntry[2] = targetRoot
-
+        local mainTarget = targets[1]
+        local hitList = {}
+        for _, target in ipairs(targets) do
+            hitList[#hitList + 1] = { target.Model, target.Root }
+        end
         pcall(function()
             AttackState.AttackRemote:FireServer(0)
-            AttackState.HitRemote:FireServer(head, ReusableHitList)
+            AttackState.HitRemote:FireServer(mainTarget.Head, hitList)
         end)
         if AttackState.FoundRemote and AttackState.FoundRemoteId then
             pcall(function()
@@ -5935,12 +5942,9 @@ do
                         return string.char(bit32.bxor(string.byte(c), timestamp))
                     end)
                 end
-                AttackState.FoundRemote:FireServer(CachedEncName, encryptedId, head, ReusableHitList)
+                AttackState.FoundRemote:FireServer(CachedEncName, encryptedId, mainTarget.Head, hitList)
             end)
         end
-
-        ReusableHitEntry[1] = nil
-        ReusableHitEntry[2] = nil
     end
 
     task.spawn(function()
