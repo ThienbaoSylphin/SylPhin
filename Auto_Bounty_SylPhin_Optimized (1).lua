@@ -1328,9 +1328,6 @@ local Aim = {
     Pos = nil,
     Part = nil,
     Position = nil,
-    LeadScale = 1,
-    CastWeaponTip = nil,
-    EdgeUntil = 0,
     MouseHookInstalled = false,
     GameHookReady = false,
     MouseMod = nil,
@@ -1344,15 +1341,12 @@ local AimPredictor = {
     LastPos = nil,
     LastTime = 0,
     SmoothedVel = Vector3.zero,
-    Confidence = 0.85,   -- Tự thu tâm về giữa người khi địch lắc A-D / Zig-Zag đổi hướng gắt
-    CachedPing = 0.06,
-    PingSampleAt = 0,
-    MaxHorizSpeed = 175, -- Kẹp trần vận tốc ngang chống dự đoán lố khi địch Soru / Dash
-    MaxVertUp = 92,      -- Kẹp vận tốc bay lên
-    MaxVertDown = -105,  -- Kẹp vận tốc rơi tự do
-    TeleportJump = 125,  -- Ngưỡng nhận diện dịch chuyển tức thời (Soru / Portal)
-    Tau = 0.048,         -- EMA phản hồi nhanh (~48ms) bám sát nhịp đổi hướng
-    MaxLeadOffset = 34   -- Giới hạn khoảng cách đón đầu tối đa chống bắn hụt ra khoảng không
+    MaxHorizSpeed = 165, -- Kẹp trần vận tốc ngang chống dự đoán lố khi địch Soru / Dash
+    MaxVertUp = 85,      -- Kẹp vận tốc bay lên
+    MaxVertDown = -95,   -- Kẹp vận tốc rơi tự do
+    TeleportJump = 135,  -- Ngưỡng nhận diện dịch chuyển tức thời (Soru / Portal)
+    Tau = 0.065,         -- Hằng số làm mượt EMA (~65ms)
+    MaxLeadOffset = 42   -- Giới hạn khoảng cách đón đầu tối đa
 }
 
 function AimPredictor:Reset()
@@ -1360,7 +1354,6 @@ function AimPredictor:Reset()
     self.LastPos = nil
     self.LastTime = 0
     self.SmoothedVel = Vector3.zero
-    self.Confidence = 0.85
 end
 
 function AimPredictor:Sample(root)
@@ -1376,7 +1369,6 @@ function AimPredictor:Sample(root)
         self.Root = root
         self.LastPos = curPos
         self.LastTime = now
-        self.Confidence = 0.85
         local initVel = root.AssemblyLinearVelocity
         local flat = Vector3.new(initVel.X, 0, initVel.Z)
         if flat.Magnitude > self.MaxHorizSpeed then
@@ -1387,7 +1379,7 @@ function AimPredictor:Sample(root)
     end
 
     local dt = now - self.LastTime
-    if dt < 0.006 then
+    if dt < 0.008 then
         return self.SmoothedVel
     end
 
@@ -1398,17 +1390,16 @@ function AimPredictor:Sample(root)
     local rawVel = root.AssemblyLinearVelocity
     local blendedVel = rawVel
 
-    -- Nếu mục tiêu vừa dùng Soru/dịch chuyển đột ngột, cắt quán tính cũ để ghim thẳng vào vị trí vừa đáp
+    -- Nếu mục tiêu vừa dùng Soru/dịch chuyển đột ngột, hạ quán tính cũ để bám thẳng vào vị trí mới
     if delta.Magnitude >= self.TeleportJump or dt > 0.45 then
-        self.SmoothedVel = Vector3.zero
-        self.Confidence = 0.35
-        return Vector3.zero
+        self.SmoothedVel = self.SmoothedVel * 0.2
+        blendedVel = rawVel * 0.5
     elseif dt > 0 then
         local posVel = delta / dt
         if rawVel.Magnitude < 3 and posVel.Magnitude > 4 then
             blendedVel = posVel
         else
-            blendedVel = rawVel * 0.62 + posVel * 0.38
+            blendedVel = rawVel * 0.58 + posVel * 0.42
         end
     end
 
@@ -1419,22 +1410,7 @@ function AimPredictor:Sample(root)
     local vertY = math.clamp(blendedVel.Y, self.MaxVertDown, self.MaxVertUp)
     local clampedVel = Vector3.new(horiz.X, vertY, horiz.Z)
 
-    -- Phát hiện lắc A-D / Zig-Zag đổi hướng đột ngột (> ~70 độ): đảo vector nhanh và thu hẹp độ đón đầu vào giữa hitbox AoE
-    local prevHoriz = Vector3.new(self.SmoothedVel.X, 0, self.SmoothedVel.Z)
-    local juking = false
-    if prevHoriz.Magnitude > 8 and horiz.Magnitude > 8 then
-        local dot = prevHoriz.Unit:Dot(horiz.Unit)
-        if dot < 0.35 then
-            juking = true
-            self.Confidence = math.max(self.Confidence * 0.42, 0.30)
-        elseif dot >= 0.72 then
-            self.Confidence = math.min(self.Confidence + dt * 2.8, 1.0)
-        end
-    elseif horiz.Magnitude <= 5 then
-        self.Confidence = 0.65
-    end
-
-    local alpha = juking and 0.84 or math.clamp(1 - math.exp(-dt / self.Tau), 0.22, 0.76)
+    local alpha = math.clamp(1 - math.exp(-dt / self.Tau), 0.16, 0.68)
     local smoothed = self.SmoothedVel:Lerp(clampedVel, alpha)
     if smoothed.Magnitude < 2.2 then
         smoothed = Vector3.zero
@@ -1445,33 +1421,13 @@ end
 
 function AimPredictor:GetPredictedPosition(root, myRoot, leadScale)
     if not root or not root.Parent then return nil, Vector3.zero end
-    local now = os.clock()
-    if now - self.PingSampleAt >= 0.5 then
-        self.PingSampleAt = now
-        local okP, p = pcall(LocalPlayer.GetNetworkPing, LocalPlayer)
-        if okP and type(p) == "number" and p == p then
-            self.CachedPing = math.clamp(p, 0.02, 0.18)
-        end
-    end
-
     local vel = self:Sample(root)
     local basePos = root.Position
     local dist = myRoot and (basePos - myRoot.Position).Magnitude or 0
-
-    local rawLead = (self.CachedPing * 0.65) + 0.045 + (dist / 1200)
-    local scale = leadScale or Aim.LeadScale or 1
-    local lead = math.clamp(rawLead, 0.05, 0.27) * scale * self.Confidence
-
-    -- Bù trọng lực khi địch Geppo / nhảy trên không để không bắn vọt qua đầu lúc đạt đỉnh nhảy
-    local yLead = vel.Y * lead * 0.62 - (vel.Y > 4 and (42 * lead * lead) or 0)
-    yLead = math.clamp(yLead, -14, 18)
-
-    local offset = Vector3.new(vel.X * lead, yLead, vel.Z * lead)
-    local maxOff = dist <= 18
-        and math.clamp(dist * 0.65, 5.5, 13)
-        or math.min(10 + dist * 0.22, self.MaxLeadOffset)
-    if offset.Magnitude > maxOff then
-        offset = offset.Unit * maxOff
+    local lead = math.clamp(0.10 + (dist / 1050), 0.10, 0.33) * (leadScale or 1)
+    local offset = Vector3.new(vel.X * lead, vel.Y * lead * 0.55, vel.Z * lead)
+    if offset.Magnitude > self.MaxLeadOffset then
+        offset = offset.Unit * self.MaxLeadOffset
     end
     return basePos + offset, vel
 end
@@ -2313,7 +2269,7 @@ do
         end
     end
 
-    local SkillSend = { Interval = 1 / 55, Last = setmetatable({}, { __mode = "k" }), Seen = 0, Misses = 0, Mode = "none" }
+    local SkillSend = { Interval = 1 / 30, Last = setmetatable({}, { __mode = "k" }), Seen = 0, Misses = 0, Mode = "none" }
     local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
     local oldNamecall
     local function namecallHook(self, ...)
@@ -2321,20 +2277,11 @@ do
             if not isCaller() and getnamecallmethod() == "FireServer" and tostring(self) == "RemoteEvent" then
                 SkillSend.Seen = SkillSend.Seen + 1
                 local now = os.clock()
-                local edgeWindow = now < (Aim.EdgeUntil or 0)
-                if not edgeWindow then
-                    local last = SkillSend.Last[self]
-                    if last and now - last < SkillSend.Interval then
-                        return nil
-                    end
+                local last = SkillSend.Last[self]
+                if last and now - last < SkillSend.Interval then
+                    return nil
                 end
                 SkillSend.Last[self] = now
-                -- Ghi đè tọa độ đích mới nhất ngay lúc nhấn/nhả phím để không bao giờ trễ 1 frame khi địch vừa Dash
-                local aimPos = Aim.Position
-                local argVec = (...)
-                if aimPos and (SkillHolding or edgeWindow) and argVec.Magnitude > 10 then
-                    return oldNamecall(self, aimPos)
-                end
             end
         end
         return oldNamecall(self, ...)
@@ -2371,13 +2318,12 @@ local RJR = {
     SnapDist = 115,
     PredictLead = 0.21,
     TweenSpeed = 325,
-    OffsetRadius = 15.5,
-    OffsetRefresh = 0.12,
+    OffsetRadius = 13,
+    OffsetRefresh = 0.18,
     TweenRefreshDist = 3,
     VEscapeActive = false,
     PortalTPActive = false,
     GravityTPActive = false,
-    DodgingUntil = 0,
     TargetTrackPos = nil,
     StreamReqAt = 0,
     UnstreamedLockAt = nil,
@@ -2801,38 +2747,14 @@ do
         local dist = delta.Magnitude
         local step = self.Speed * math.min(deltaTime or (1 / 60), self.MaxDt)
         local nextPos
+        local nextCF
         if dist <= step or dist < 1e-4 then
             nextPos = goalPos
+            nextCF = goal
         else
             nextPos = cur + (delta / dist) * step
+            nextCF = goal.Rotation + nextPos
         end
-
-        -- Khóa hướng mặt nhân vật (HRP LookVector) thẳng vào tâm dự đoán của địch mỗi frame vật lý (như Shift-Lock tức thời)
-        local nextCF
-        local tRoot = CurrentTargetRoot
-        local lookPos = (tRoot and tRoot.Parent and (RJR.DodgingUntil or 0) <= tick())
-            and (Aim.Position or tRoot.Position) or nil
-        if lookPos then
-            local dx = lookPos.X - nextPos.X
-            local dy = lookPos.Y - nextPos.Y
-            local dz = lookPos.Z - nextPos.Z
-            local flat = math.sqrt(dx * dx + dz * dz)
-            if flat >= 0.25 then
-                local clampedY = math.clamp(dy, -flat * 1.35, flat * 1.35)
-                nextCF = CFrame.lookAt(nextPos, Vector3.new(nextPos.X + dx, nextPos.Y + clampedY, nextPos.Z + dz))
-            else
-                local lv = tRoot.CFrame.LookVector
-                local lf = math.sqrt(lv.X * lv.X + lv.Z * lv.Z)
-                if lf >= 0.1 then
-                    nextCF = CFrame.lookAt(nextPos, Vector3.new(nextPos.X + lv.X, nextPos.Y, nextPos.Z + lv.Z))
-                else
-                    nextCF = (dist <= step or dist < 1e-4) and goal or (goal.Rotation + nextPos)
-                end
-            end
-        else
-            nextCF = (dist <= step or dist < 1e-4) and goal or (goal.Rotation + nextPos)
-        end
-
         self.CurrentPos = nextPos
         self.LastSet = nextPos
         hrp.CFrame = nextCF
@@ -2899,79 +2821,42 @@ do
         NoclipStart()
     end
 
-    local CombatVerticalY = 16
+    local CombatVerticalY = 10
     local LastCombatHP = nil
-    local EvadeSpikeUntil = 0
 
-    local function ComputeCombatStandPos(targetRoot)
+    local function RandomOffset()
         local now = tick()
         local myHum = GetHumanoid(LocalPlayer)
         local tookHit = false
         if myHum then
-            if LastCombatHP and myHum.Health < LastCombatHP - 12 then
+            if LastCombatHP and myHum.Health < LastCombatHP - 25 then
                 tookHit = true
-                EvadeSpikeUntil = now + 0.42
             end
             LastCombatHP = myHum.Health
         end
 
-        if tookHit then
-            -- Vừa mất máu: đảo góc 150-210 độ ra thẳng sau lưng đối diện + bật vọt lên cao để cắt đứt chuỗi M1/combo của địch
-            OffsetAngle = OffsetAngle + Random:NextNumber(2.6, 3.6)
-            CombatVerticalY = Random:NextNumber(22, 27)
-            NextOffsetRefresh = now + RJR.OffsetRefresh
-        elseif now >= NextOffsetRefresh then
-            OffsetAngle = OffsetAngle + Random:NextNumber(1.35, 2.45)
-            CombatVerticalY = (CombatVerticalY > 17.5) and Random:NextNumber(14.5, 17.0) or Random:NextNumber(18.0, 21.5)
+        if tookHit or now >= NextOffsetRefresh then
+            OffsetAngle = OffsetAngle + Random:NextNumber(1.4, 2.7)
+            CombatVerticalY = (CombatVerticalY > 0) and Random:NextNumber(-7, -3) or Random:NextNumber(8, 16)
             NextOffsetRefresh = now + RJR.OffsetRefresh
         end
 
-        local dirX = math.cos(OffsetAngle)
-        local dirZ = math.sin(OffsetAngle)
-
-        -- Luôn khóa vị trí đứng ở NỬA SAU LƯNG / HÔNG MÙ của địch (tuyệt đối không đứng trước mặt hướng LookVector của địch)
-        local lv = targetRoot.CFrame.LookVector
-        local lookFlatLen = math.sqrt(lv.X * lv.X + lv.Z * lv.Z)
-        if lookFlatLen > 0.1 then
-            local lx, lz = lv.X / lookFlatLen, lv.Z / lookFlatLen
-            local frontDot = dirX * lx + dirZ * lz
-            if frontDot > 0.15 then
-                -- Phản chiếu vector sang phía sau lưng địch để địch xoay camera tới đâu mình trượt ra sau lưng tới đó
-                dirX = dirX - (2 * frontDot + 0.25) * lx
-                dirZ = dirZ - (2 * frontDot + 0.25) * lz
-                local norm = math.sqrt(dirX * dirX + dirZ * dirZ)
-                if norm > 0.05 then
-                    dirX, dirZ = dirX / norm, dirZ / norm
-                end
-            end
-        end
-
-        local basePos = targetRoot.Position
-        local closeDive = SkillHolding and (Aim.CastWeaponTip == "Melee" or Aim.CastWeaponTip == "Sword")
-
-        -- Đang bật thoát chuỗi đòn khi vừa trúng hit (ưu tiên sống sót trừ khi đang giữ chiêu cận chiến)
-        if now < EvadeSpikeUntil and not closeDive then
-            return basePos + Vector3.new(dirX * 21.5, math.max(CombatVerticalY, 22.5), dirZ * 21.5)
-        end
-
-        -- Chỉ hạ độ cao chớp nhoáng ra sau lưng (Radius 9.0, Y +7.5 — ngoài tầm M1 thường, không bao giờ đứng trước mặt) đúng lúc nhấn Melee/Sword, nhả phím là vọt ngay lên Y +15..21
-        if closeDive then
-            return basePos + Vector3.new(dirX * 9.0, 7.5, dirZ * 9.0)
-        end
-
-        local radius = RJR.OffsetRadius
-        return basePos + Vector3.new(dirX * radius, CombatVerticalY, dirZ * radius)
+        -- Dùng LastSkillCastTime & SkillHolding từ nửa đầu để ép sát mục tiêu khi nạp/xả chiêu
+        local casting = SkillHolding or ((now - LastSkillCastTime) < 0.30)
+        local radius = casting and 3.5 or RJR.OffsetRadius
+        local yOff = casting and 2.5 or CombatVerticalY
+        return Vector3.new(math.cos(OffsetAngle) * radius, yOff, math.sin(OffsetAngle) * radius)
     end
 
     local FXDodge = {
         Until = 0,
         CooldownUntil = 0,
         Goal = nil,
-        Range = 220,
-        Duration = 0.44,
-        Cooldown = 0.45,
-        SideDist = 92,
-        UpDist = 78
+        Range = 210,
+        Duration = 0.42,
+        Cooldown = 0.75,
+        SideDist = 85,
+        UpDist = 70
     }
 
     do
@@ -3162,7 +3047,6 @@ do
             FXDodge.Goal = RJR:SafeGoal(myHRP.CFrame.Rotation + dodgePos, false)
             FXDodge.Until = now + FXDodge.Duration
             FXDodge.CooldownUntil = now + FXDodge.Cooldown
-            RJR.DodgingUntil = FXDodge.Until
         end
 
         local function BindFXRemote(obj)
@@ -3276,8 +3160,7 @@ do
         end
         CurrentTargetRoot = targetRoot
 
-        local predictedPos, targetVel = AimPredictor:GetPredictedPosition(targetRoot, myHRP)
-        predictedPos = predictedPos or targetRoot.Position
+        local predictedPos = AimPredictor:GetPredictedPosition(targetRoot, myHRP, 1) or targetRoot.Position
         Aim.Part = targetRoot
         Aim.Position = predictedPos
         Aim.Pos = CFrame.new(predictedPos)
@@ -3300,31 +3183,7 @@ do
             return
         end
 
-        local standPos = ComputeCombatStandPos(targetRoot)
-        local dx = predictedPos.X - standPos.X
-        local dy = predictedPos.Y - standPos.Y
-        local dz = predictedPos.Z - standPos.Z
-        local flat = math.sqrt(dx * dx + dz * dz)
-        local goalCF
-        if flat >= 0.25 then
-            local clampedY = math.clamp(dy, -flat * 1.35, flat * 1.35)
-            goalCF = CFrame.lookAt(standPos, Vector3.new(standPos.X + dx, standPos.Y + clampedY, standPos.Z + dz))
-        else
-            goalCF = CFrame.new(standPos)
-        end
-
-        local now = tick()
-        local baseSpd = RJR:Speed()
-        local distToEnemy = (targetRoot.Position - myHRP.Position).Magnitude
-        local chaseSpd
-        if now < EvadeSpikeUntil then
-            chaseSpd = math.max(baseSpd + 28, 352)
-        elseif distToEnemy <= 90 and (SkillHolding or (targetVel and targetVel.Magnitude > 30)) then
-            chaseSpd = math.min(baseSpd + 20, 350)
-        else
-            chaseSpd = baseSpd
-        end
-        MoveTo(goalCF, chaseSpd)
+        MoveTo(CFrame.new(predictedPos) + RandomOffset(), RJR:Speed())
     end
 
     function StartChase()
@@ -5530,9 +5389,8 @@ do
         local myRoot = GetHRP(LocalPlayer)
         if not targetRoot or not targetRoot.Parent or not myRoot then return end
         local distance = (targetRoot.Position - myRoot.Position).Magnitude
-        -- Chỉ dùng Soru để thu hẹp khoảng cách từ xa (95..900 studs) và đáp ở trên cao sau lưng địch, không Soru xuống đất giữa lúc đang quần nhau
-        if distance < 95 or distance > 900 then return end
-        local targetPos = (targetRoot.CFrame * CFrame.new(0, 16, 12)).Position
+        if distance > 900 then return end
+        local targetPos = (targetRoot.CFrame * CFrame.new(0, 0, 3)).Position
         if SoruTo(targetPos) then
             SoruLastTime = tick()
         end
@@ -6045,13 +5903,13 @@ do
     local function UpdatePredictedSkillAim(root)
         if not root or not root.Parent then return end
         local myRoot = GetHRP(LocalPlayer)
-        local predicted = AimPredictor:GetPredictedPosition(root, myRoot, Aim.LeadScale) or root.Position
+        local predicted = AimPredictor:GetPredictedPosition(root, myRoot, 1) or root.Position
         Aim.Part = root
         Aim.Position = predicted
         Aim.Pos = CFrame.new(predicted)
     end
 
-    -- Đặt SkillHolding = true trước khi giữ phím, cập nhật Aim theo từng Heartbeat và bảo toàn 100% gói tin lúc nhấn/nhả phím
+    -- Đặt SkillHolding = true trước khi giữ phím và luôn trả về SkillHolding = false kể cả khi lỗi bằng pcall
     SendSkillKey = function(key, hold, root)
         local code = Enum.KeyCode[string.upper(tostring(key or ""))]
         if not code then return false end
@@ -6059,10 +5917,6 @@ do
         SkillHolding = true
         local keyPressed = false
         local ok, err = pcall(function()
-            if root and root.Parent then
-                UpdatePredictedSkillAim(root)
-            end
-            Aim.EdgeUntil = os.clock() + 0.055
             VirtualInputManager:SendKeyEvent(true, code, false, game)
             keyPressed = true
             local finishAt = tick() + holdSec
@@ -6070,17 +5924,15 @@ do
                 if root and root.Parent then
                     UpdatePredictedSkillAim(root)
                 end
-                RunService.Heartbeat:Wait()
+                task.wait(0.02)
             end
             if root and root.Parent then
                 UpdatePredictedSkillAim(root)
             end
-            Aim.EdgeUntil = os.clock() + 0.055
             VirtualInputManager:SendKeyEvent(false, code, false, game)
             keyPressed = false
         end)
         if keyPressed then
-            Aim.EdgeUntil = os.clock() + 0.055
             pcall(function()
                 VirtualInputManager:SendKeyEvent(false, code, false, game)
             end)
@@ -6098,7 +5950,7 @@ do
         VirtualUser:ClickButton1(ZERO_CLICK_VEC)
     end
     local function FastM1Weave(dist)
-        if dist > 32 or tick() - LastM1Time < 0.12 then return end
+        if dist > 30 or tick() - LastM1Time < 0.16 then return end
         LastM1Time = tick()
         pcall(TriggerVirtualM1Inner)
     end
@@ -6117,17 +5969,11 @@ do
         local hold = HoldTime(weaponTip, key)
         SkillCastToken += 1
         local token = SkillCastToken
-        -- Điều chỉnh hệ số đón đầu & chế độ bay theo loại vũ khí (Fruit/Gun đứng nguyên trên cao rỉa xuống, chỉ Melee/Sword mới nhấp chớp nhoáng sau lưng)
-        Aim.LeadScale = (weaponTip == "Melee" or weaponTip == "Sword") and 0.82 or 1.08
-        Aim.CastWeaponTip = weaponTip
         LastSkillCastTime = tick()
-        LockWeapon("skill", hold + 0.04)
-
+        LockWeapon("skill", hold + 0.08)
         UpdatePredictedSkillAim(root)
         InstallAimHooks(tool)
         local ok = SendSkillKey(key, hold, root)
-        Aim.CastWeaponTip = nil
-        Aim.LeadScale = 1
         task.delay(0.25, function()
             if SkillCastToken == token and not CurrentTargetRoot then
                 Aim.Pos = nil
@@ -6144,17 +5990,8 @@ do
         RangedIndex = 0
     }
 
-    -- Thu hẹp tầm xả skill về ngưỡng chắc chắn trúng (không phung phí chiêu ở 95-220 studs khi địch đang chạy/dash)
-    local function GetWeaponMaxRange(weaponTip, enemySpd, awaySpd)
-        if weaponTip == "Blox Fruit" or weaponTip == "Gun" then
-            return (enemySpd > 55) and 88 or 115
-        end
-        if awaySpd > 25 then
-            return 40
-        elseif enemySpd < 8 then
-            return 58
-        end
-        return 50
+    local function GetWeaponMaxRange(weaponTip)
+        return (weaponTip == "Blox Fruit" or weaponTip == "Gun") and 220 or 95
     end
 
     local function AutoSkillStep()
@@ -6169,17 +6006,12 @@ do
         local root = CurrentTargetRoot
         local myRoot = GetHRP(LocalPlayer)
         if not root or not root.Parent or not myRoot then return end
-        local toEnemy = root.Position - myRoot.Position
-        local dist = toEnemy.Magnitude
-        if dist > 115 then return end
-
-        local vel = AimPredictor.SmoothedVel
-        local enemySpd = vel.Magnitude
-        local awaySpd = (dist > 0.5) and vel:Dot(toEnemy / dist) or 0
+        local dist = (root.Position - myRoot.Position).Magnitude
+        if dist > 220 then return end
 
         local targetPlayer = CurrentTarget
-        -- Ở khoảng 50-115 studs chỉ rỉa trói/phá Ken bằng Blox Fruit / Gun trong lúc Mover lao sát vào < 50 studs để dồn Melee / Sword
-        local useRangedPriority = dist > GetWeaponMaxRange("Melee", enemySpd, awaySpd)
+        -- Ưu tiên tầm xa (Blox Fruit / Gun) khi khoảng cách > 95 studs
+        local useRangedPriority = dist > 95
         local activeOrder = useRangedPriority and SkillRotation.RangedOrder or SkillRotation.Order
 
         for _ = 1, #activeOrder do
@@ -6192,13 +6024,13 @@ do
                 weaponTip = activeOrder[SkillRotation.Index]
             end
 
-            local maxRange = GetWeaponMaxRange(weaponTip, enemySpd, awaySpd)
+            local maxRange = GetWeaponMaxRange(weaponTip)
             if dist <= maxRange then
                 local tool = FindWeaponTool(weaponTip)
                 if tool and #SkillList(weaponTip, tool) > 0 then
                     local ready = CollectReadySkills(weaponTip, tool)
                     if ready == "prep" or (type(ready) == "table" and #ready > 0) then
-                        LockWeapon("skill-prep", 0.14)
+                        LockWeapon("skill-prep", 0.25)
                         if EquipTool(tool) then
                             local tries = 0
                             while ready == "prep" and tries < 3 do
@@ -6222,11 +6054,9 @@ do
                                     if not curRoot or not curRoot.Parent or not curMyRoot then
                                         return
                                     end
-                                    local curDelta = curRoot.Position - curMyRoot.Position
-                                    local curDist = curDelta.Magnitude
-                                    local curVel = AimPredictor.SmoothedVel
-                                    local curAway = (curDist > 0.5) and curVel:Dot(curDelta / curDist) or 0
-                                    if curDist > GetWeaponMaxRange(weaponTip, curVel.Magnitude, curAway) then
+                                    -- Kiểm tra lại khoảng cách thực tế ngay trước khi CastSkill
+                                    local curDist = (curRoot.Position - curMyRoot.Position).Magnitude
+                                    if curDist > maxRange then
                                         break
                                     end
                                     CastSkill(weaponTip, key, tool)
@@ -6252,7 +6082,7 @@ do
             while true do
                 if Settings.AutoBounty and not FleeActive and not HopActive() then
                     SafeCall(AutoSkillStep)
-                    task.wait(0.03)
+                    task.wait(0.05)
                 else
                     task.wait(0.25)
                 end
@@ -6774,7 +6604,7 @@ do
             or RJR.PortalTPActive
             or RJR.GravityTPActive
             or HopActive()
-            or SkillHolding
+            or IsWeaponLocked()
     end
 
     -- Tiền cấp phát cấu trúc hitList cho nhánh 1 mục tiêu PvP (0 cấp phát bảng & closure mỗi nhát chém)
@@ -6890,7 +6720,7 @@ do
             local startTime = tick()
             SafeCall(PerformFastAttack)
             local elapsed = tick() - startTime
-            task.wait(math.max(0.075 - elapsed, 0.065))
+            task.wait(math.max(0.1 - elapsed, 0.08))
         end
     end)
 
