@@ -502,6 +502,9 @@ local Settings = {
     GunSkills = { "Z", "X" },
     V4Only = { Melee = false, Sword = false, ["Blox Fruit"] = false, Gun = false },
     FPSBoost = false,
+    UltraFixLag = false,
+    Disable3DRender = false,
+    FPSCap = "Default",
     WaterWalk = true,
     Hold = {
         Melee = { Z = 0.1, X = 0.1, C = 0.1, V = 0.1, F = 0.1 },
@@ -592,6 +595,7 @@ local function ApplyConfigTable(data)
     end
     Settings.Language = LangMap.Normalize(Settings.Language) or (LangVietnamese and "Tiếng Việt" or "English")
     LangVietnamese = Settings.Language == "Tiếng Việt"
+    GravityState.ConfigDirty = true
     return true
 end
 
@@ -687,12 +691,82 @@ local Stay = {
 
 -- Visual changes are queued and reversible; no collision, hitboxes or remotes are removed.
 do
+    local CAP_VALUES = {
+        ["30 FPS"] = 30,
+        ["45 FPS"] = 45,
+        ["60 FPS"] = 60,
+        ["120 FPS"] = 120,
+        ["240 FPS"] = 240,
+        ["Unlimited"] = 999,
+    }
+    local SAFE_ORIGIN_FOLDERS = {
+        SafeZones = true,
+        Locations = true,
+        PlayerSpawns = true,
+        EnemySpawns = true,
+        EnemyRegions = true,
+    }
     local Boost = {
-        Enabled = false, Saved = setmetatable({}, { __mode = "k" }),
-        Queue = {}, Head = 1, Tail = 0, Seen = setmetatable({}, { __mode = "k" }),
-        Lighting = game:GetService("Lighting"), FlagName = "RemoteEventSingleInvocationSizeLimit"
+        Enabled = false,
+        Level = 0,
+        Render3DDisabled = false,
+        CapApplied = false,
+        DecorationHidden = false,
+        Saved = setmetatable({}, { __mode = "k" }),
+        QObj = {},
+        QMode = {},
+        Head = 1,
+        Tail = 0,
+        Seen = setmetatable({}, { __mode = "k" }),
+        Lighting = game:GetService("Lighting"),
+        FlagName = "RemoteEventSingleInvocationSizeLimit",
     }
     Stay.Performance = Boost
+
+    function Boost:NormalizeCap(raw)
+        local text = string.lower((tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+        if text == "" or text == "default" or text == "mặc định" then return "Default" end
+        if text == "unlimited" or text == "0" or text == "999" or string.find(text, "unlimit", 1, true) then
+            return "Unlimited"
+        end
+        local num = tonumber(text:match("^(%d+)"))
+        if num == 30 then return "30 FPS" end
+        if num == 45 then return "45 FPS" end
+        if num == 60 then return "60 FPS" end
+        if num == 120 then return "120 FPS" end
+        if num == 240 then return "240 FPS" end
+        return "Default"
+    end
+
+    function Boost:ApplyFPSCap(choice, allowRestoreDefault)
+        local normalized = self:NormalizeCap(choice)
+        local env = (getgenv and getgenv()) or _G
+        local fn = setfpscap or (type(env) == "table" and env.setfpscap)
+        if type(fn) ~= "function" then return false end
+        local cap = CAP_VALUES[normalized]
+        if cap then
+            self.CapApplied = true
+            return select(1, pcall(fn, cap))
+        elseif self.CapApplied or allowRestoreDefault then
+            self.CapApplied = false
+            return select(1, pcall(fn, 60))
+        end
+        return false
+    end
+
+    function Boost:Set3DRenderDisabled(disabled)
+        disabled = disabled == true
+        self.Render3DDisabled = disabled
+        pcall(function()
+            RunService:Set3dRenderingEnabled(not disabled)
+        end)
+        local env = getgenv and getgenv()
+        local ui = type(env) == "table" and env.SylPhinUI or nil
+        if ui and type(ui.SetRenderSaver) == "function" then
+            pcall(ui.SetRenderSaver, disabled)
+        end
+    end
+
     function Boost:Write(obj, property, value)
         pcall(function()
             local old = obj[property]
@@ -704,57 +778,120 @@ do
             obj[property] = value
         end)
     end
-    function Boost:Protected(obj)
+
+    function Boost:Classify(obj)
         local characters = Workspace:FindFirstChild("Characters")
+        local enemies = Workspace:FindFirstChild("Enemies")
+        local worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
+        local cam = Workspace.CurrentCamera
+        local inCombat, inAccessory, inSafeOrLoc, inVfxFolder = false, false, false, false
         local cursor = obj
         while cursor and cursor ~= Workspace and cursor ~= self.Lighting do
-            if cursor == Workspace.CurrentCamera or cursor == characters
-                or cursor:IsA("Tool") or cursor:IsA("GuiBase2d")
-                or (cursor:IsA("Model") and cursor:FindFirstChildOfClass("Humanoid")) then return true end
+            local cName = cursor.Name
+            if cName == "ESP_Highlight" or cName == "ESP_Billboard" or cursor:IsA("GuiBase2d") then
+                return true, false, false, false, false
+            end
+            if cursor:IsA("Accessory") then
+                inAccessory = true
+            end
+            if cursor.Parent == worldOrigin then
+                if SAFE_ORIGIN_FOLDERS[cName] then
+                    inSafeOrLoc = true
+                elseif cName == "Effects" or cName == "Foam" then
+                    inVfxFolder = true
+                end
+            end
+            if not inCombat then
+                if cursor == cam or cursor == characters or cursor == enemies
+                    or cursor:IsA("Tool")
+                    or (cursor:IsA("Model") and cursor:FindFirstChildOfClass("Humanoid")) then
+                    inCombat = true
+                end
+            end
             cursor = cursor.Parent
+        end
+        return false, inCombat, inAccessory, inSafeOrLoc, inVfxFolder
+    end
+
+    function Boost:ApplyFastVFX(obj)
+        if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+            or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+            if not obj.Parent or obj.Parent.Name ~= "ElectricFire" then
+                self:Write(obj, "Enabled", false)
+            end
+            return true
+        elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight")
+            or obj:IsA("PostEffect") or obj:IsA("Clouds") then
+            self:Write(obj, "Enabled", false)
+            return true
+        elseif obj:IsA("Explosion") then
+            self:Write(obj, "Visible", false)
+            self:Write(obj, "BlastPressure", 0)
+            return true
+        elseif self.Level >= 2 and obj:IsA("Sound") and obj:IsDescendantOf(Workspace) then
+            self:Write(obj, "Volume", 0)
+            return true
         end
         return false
     end
+
     function Boost:Apply(obj)
-        if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-            or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
-            if not obj.Parent or obj.Parent.Name ~= "ElectricFire" then self:Write(obj, "Enabled", false) end
-        elseif obj:IsA("PostEffect") then
-            self:Write(obj, "Enabled", false)
+        if self:ApplyFastVFX(obj) then return end
+        local isGui, inCombat, inAccessory, inSafeOrLoc, inVfxFolder = self:Classify(obj)
+        if isGui or inSafeOrLoc then return end
+        if obj:IsA("Atmosphere") then
+            self:Write(obj, "Density", 0)
+            self:Write(obj, "Glare", 0)
+            self:Write(obj, "Haze", 0)
         elseif obj:IsA("BasePart") then
             self:Write(obj, "CastShadow", false)
-            local map = Workspace:FindFirstChild("Map")
-            if map and obj:IsDescendantOf(map) then
+            if not inCombat then
                 self:Write(obj, "Material", Enum.Material.SmoothPlastic)
                 self:Write(obj, "Reflectance", 0)
+                if self.Level >= 2 then
+                    if obj:IsA("MeshPart") then self:Write(obj, "TextureID", "") end
+                    if inVfxFolder then self:Write(obj, "Transparency", 1) end
+                end
+            elseif self.Level >= 2 and inAccessory then
+                self:Write(obj, "Transparency", 1)
+                if obj:IsA("MeshPart") then self:Write(obj, "TextureID", "") end
             end
         elseif obj:IsA("Decal") or obj:IsA("Texture") then
-            local map = Workspace:FindFirstChild("Map")
-            if map and obj:IsDescendantOf(map) then self:Write(obj, "Transparency", 1) end
+            if not inCombat or (self.Level >= 2 and inAccessory) then
+                self:Write(obj, "Transparency", 1)
+            end
+        elseif self.Level >= 2 then
+            if obj:IsA("SpecialMesh") and (not inCombat or inAccessory) then
+                self:Write(obj, "TextureId", "")
+            elseif obj:IsA("Shirt") then
+                self:Write(obj, "ShirtTemplate", "")
+            elseif obj:IsA("Pants") then
+                self:Write(obj, "PantsTemplate", "")
+            elseif obj:IsA("ShirtGraphic") then
+                self:Write(obj, "Graphic", "")
+            end
         end
     end
-    function Boost:Push(obj, walk)
-        self.Tail = self.Tail + 1
-        self.Queue[self.Tail] = { Object = obj, Walk = walk }
+
+    function Boost:Push(obj, mode)
+        local t = self.Tail + 1
+        self.Tail = t
+        self.QObj[t] = obj
+        self.QMode[t] = mode
     end
+
     function Boost:Drain()
         local began, count = os.clock(), 0
-        while self.Head <= self.Tail and count < 100 and os.clock() - began < 0.003 do
-            local item = self.Queue[self.Head]
-            self.Queue[self.Head] = nil
-            self.Head = self.Head + 1
+        while self.Head <= self.Tail and count < 240 and os.clock() - began < 0.0022 do
+            local h = self.Head
+            local obj = self.QObj[h]
+            local mode = self.QMode[h]
+            self.QObj[h] = nil
+            self.QMode[h] = nil
+            self.Head = h + 1
             count = count + 1
-            local obj = item.Object
-            if self.Enabled then
-                if obj.Parent and not self.Seen[obj] and not self:Protected(obj) then
-                    self.Seen[obj] = true
-                    pcall(self.Apply, self, obj)
-                    if item.Walk then
-                        for _, child in ipairs(obj:GetChildren()) do self:Push(child, true) end
-                    end
-                end
-            else
-                local saved = self.Saved[obj]
+            if mode == 0 then
+                local saved = obj and self.Saved[obj]
                 if saved then
                     for property, record in pairs(saved) do
                         pcall(function()
@@ -763,22 +900,46 @@ do
                     end
                     self.Saved[obj] = nil
                 end
+                if obj then self.Seen[obj] = nil end
+            elseif self.Level > 0 and obj and obj.Parent and not self.Seen[obj] then
+                self.Seen[obj] = true
+                pcall(self.Apply, self, obj)
+                if mode == 2 then
+                    local children = obj:GetChildren()
+                    for i = 1, #children do
+                        self:Push(children[i], 2)
+                    end
+                end
             end
         end
         if self.Head > self.Tail then
-            self.Queue, self.Head, self.Tail = {}, 1, 0
-            if not self.Enabled and self.Worker then self.Worker:Disconnect(); self.Worker = nil end
+            self.QObj, self.QMode, self.Head, self.Tail = {}, {}, 1, 0
+            if self.Level == 0 and self.Worker then
+                self.Worker:Disconnect()
+                self.Worker = nil
+            end
         end
     end
-    function Boost:SetEnabled(value)
-        value = value == true
-        if self.Enabled == value then return end
-        self.Enabled = value
+
+    function Boost:SetMode(fpsBoost, ultraFixLag)
+        local targetLevel = (ultraFixLag == true and 2) or (fpsBoost == true and 1) or 0
+        if self.Level == targetLevel then return end
+        local prevLevel = self.Level
+        self.Level = targetLevel
+        self.Enabled = targetLevel > 0
+
         if self.WorldAdded then self.WorldAdded:Disconnect(); self.WorldAdded = nil end
         if self.LightAdded then self.LightAdded:Disconnect(); self.LightAdded = nil end
-        self.Queue, self.Head, self.Tail = {}, 1, 0
+        self.QObj, self.QMode, self.Head, self.Tail = {}, {}, 1, 0
         self.Seen = setmetatable({}, { __mode = "k" })
-        if value then
+
+        if prevLevel == 2 and targetLevel == 1 then
+            for obj in pairs(self.Saved) do
+                self:Push(obj, 0)
+            end
+        end
+
+        if targetLevel > 0 then
             if not self.FlagApplied and type(setfflag) == "function" then
                 if type(getfflag) == "function" then
                     local ok, old = pcall(getfflag, self.FlagName)
@@ -787,19 +948,48 @@ do
                 self.FlagApplied = pcall(setfflag, self.FlagName, "1500")
             end
             self:Write(self.Lighting, "GlobalShadows", false)
+            self:Write(self.Lighting, "FogEnd", 9e9)
+            self:Write(self.Lighting, "ShadowSoftness", 0)
             local terrain = Workspace:FindFirstChildOfClass("Terrain")
             if terrain then
                 self:Write(terrain, "WaterWaveSize", 0)
                 self:Write(terrain, "WaterWaveSpeed", 0)
                 self:Write(terrain, "WaterReflectance", 0)
+                self:Write(terrain, "WaterTransparency", 0)
+                if type(sethiddenproperty) == "function" then
+                    pcall(sethiddenproperty, terrain, "Decoration", false)
+                    self.DecorationHidden = true
+                end
             end
-            pcall(function() self:Write(settings().Rendering, "QualityLevel", Enum.QualityLevel.Level01) end)
-            self:Push(Workspace, true)
-            self:Push(self.Lighting, true)
-            self.WorldAdded = Workspace.DescendantAdded:Connect(function(obj) self:Push(obj, false) end)
-            self.LightAdded = self.Lighting.DescendantAdded:Connect(function(obj) self:Push(obj, false) end)
+            pcall(function()
+                local rendering = settings().Rendering
+                self:Write(rendering, "QualityLevel", Enum.QualityLevel.Level01)
+                if targetLevel >= 2 then
+                    self:Write(rendering, "MeshPartDetailLevel", Enum.MeshPartDetailLevel.Level04)
+                end
+            end)
+            self:Push(Workspace, 2)
+            self:Push(self.Lighting, 2)
+            self.WorldAdded = Workspace.DescendantAdded:Connect(function(obj)
+                if self.Level <= 0 then return end
+                local ok, handled = pcall(self.ApplyFastVFX, self, obj)
+                if not (ok and handled) then
+                    self:Push(obj, 1)
+                end
+            end)
+            self.LightAdded = self.Lighting.DescendantAdded:Connect(function(obj)
+                if self.Level <= 0 then return end
+                self:Push(obj, 1)
+            end)
         else
-            for obj in pairs(self.Saved) do self:Push(obj, false) end
+            for obj in pairs(self.Saved) do
+                self:Push(obj, 0)
+            end
+            local terrain = Workspace:FindFirstChildOfClass("Terrain")
+            if terrain and self.DecorationHidden and type(sethiddenproperty) == "function" then
+                pcall(sethiddenproperty, terrain, "Decoration", true)
+                self.DecorationHidden = false
+            end
             if self.FlagApplied then
                 if self.FlagOriginal and type(setfflag) == "function" then
                     if pcall(setfflag, self.FlagName, self.FlagOriginal) then self.FlagApplied = false end
@@ -808,9 +998,20 @@ do
                 end
             end
         end
+
         if not self.Worker then
             self.Worker = RunService.Heartbeat:Connect(function() SafeCall(self.Drain, self) end)
         end
+    end
+
+    function Boost:SetEnabled(value)
+        self:SetMode(value == true, Settings.UltraFixLag == true)
+    end
+
+    function Boost:Shutdown()
+        self:Set3DRenderDisabled(false)
+        self:ApplyFPSCap("Default", true)
+        self:SetMode(false, false)
     end
 end
 
@@ -1180,7 +1381,7 @@ local function UpdateAimTarget()
         Aim.Part = root
         Aim.Pos = root.CFrame
         Aim.Position = root.Position
-    else
+    elseif Aim.Part ~= nil or Aim.Position ~= nil then
         Aim.Part = nil
         Aim.Pos = nil
         Aim.Position = nil
@@ -1272,7 +1473,7 @@ local function InstallAimHooks()
     end)
 end
 
-GravityState.Track(RunService.RenderStepped:Connect(UpdateAimTarget))
+GravityState.Track(RunService.Heartbeat:Connect(UpdateAimTarget))
 
 
 local RJR = {
@@ -3557,9 +3758,10 @@ local M1_RANGE = 65
 local function AddAttackTarget(list, seen, model, myPos, ignoreRange)
     if not model or seen[model] then return end
     local root = model:FindFirstChild("HumanoidRootPart")
-    local hum = model:FindFirstChildOfClass("Humanoid")
-    if not root or not hum or hum.Health <= 0 then return end
+    if not root then return end
     if not ignoreRange and (root.Position - myPos).Magnitude > M1_RANGE then return end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
     seen[model] = true
     list[#list + 1] = { Model = model, Root = root, Head = model:FindFirstChild("Head") or root }
 end
@@ -3583,14 +3785,20 @@ local function GetAttackTargets()
             end
         end
     end
-    for _, model in ipairs((Workspace:FindFirstChild("Enemies") or Workspace):GetChildren()) do
-        if model ~= myChar then
-            AddAttackTarget(targets, seen, model, myPos)
+    local characters = Workspace:FindFirstChild("Characters")
+    if characters then
+        for _, model in ipairs(characters:GetChildren()) do
+            if model ~= myChar then
+                AddAttackTarget(targets, seen, model, myPos)
+            end
         end
     end
-    for _, model in ipairs((Workspace:FindFirstChild("Characters") or Workspace):GetChildren()) do
-        if model ~= myChar then
-            AddAttackTarget(targets, seen, model, myPos)
+    local enemies = Workspace:FindFirstChild("Enemies")
+    if enemies then
+        for _, model in ipairs(enemies:GetChildren()) do
+            if model ~= myChar then
+                AddAttackTarget(targets, seen, model, myPos)
+            end
         end
     end
     return targets
@@ -3680,6 +3888,10 @@ end
 
 task.spawn(function()
     while GravityState.ScriptAlive do
+        if not Settings.FruitM1 then
+            task.wait(0.3)
+            continue
+        end
         task.wait(0.1)
         if not GravityState.ScriptAlive or not Settings.FruitM1 then continue end
         local fruit = GetPlayerFruit()
@@ -3687,15 +3899,18 @@ task.spawn(function()
         if not remote then continue end
         local myRoot = GetHRP(LocalPlayer)
         if not myRoot then continue end
+        local myPos = myRoot.Position
         local myChar = LocalPlayer.Character
         local function hit(model, ignoreRange)
             if not model or model == myChar then return end
             local root = model:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            local offset = root.Position - myPos
+            local mag = offset.Magnitude
+            if not ignoreRange and mag > M1_RANGE then return end
             local hum = model:FindFirstChildOfClass("Humanoid")
-            if not root or not hum or hum.Health <= 0 then return end
-            if not ignoreRange and (root.Position - myRoot.Position).Magnitude > M1_RANGE then return end
-            local offset = root.Position - myRoot.Position
-            local dir = offset.Magnitude > 0 and offset.Unit or Vector3.new(0, 0, -1)
+            if not hum or hum.Health <= 0 then return end
+            local dir = mag > 0 and (offset / mag) or Vector3.new(0, 0, -1)
             pcall(function()
                 remote:FireServer(Vector3.new(dir.X, dir.Y, dir.Z), 1, true)
             end)
@@ -3712,6 +3927,10 @@ end)
 
 task.spawn(function()
     while GravityState.ScriptAlive do
+        if not Settings.VoidFruitM1 then
+            task.wait(0.3)
+            continue
+        end
         task.wait(0.1)
         if not GravityState.ScriptAlive or not Settings.VoidFruitM1 then continue end
         local fruit = GetPlayerFruit()
@@ -3761,6 +3980,13 @@ end
 
 local function FireDragonShot(pos, hit)
     if not Dragon.ShootFunc or not Dragon.Index then return end
+    if not Dragon.Validator2 then
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        Dragon.Validator2 = remotes and remotes:FindFirstChild("Validator2") or ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Validator2")
+    end
+    if not Dragon.ShootRemote then
+        Dragon.ShootRemote = Net:FindFirstChild("RE/ShootGunEvent") or Net:WaitForChild("RE/ShootGunEvent")
+    end
     local idx = Dragon.Index
     local u20 = debug.getupvalue(Dragon.ShootFunc, idx.u20)
     local u21 = debug.getupvalue(Dragon.ShootFunc, idx.u21)
@@ -3778,25 +4004,42 @@ local function FireDragonShot(pos, hit)
     debug.setupvalue(Dragon.ShootFunc, idx.u24, u24)
     debug.setupvalue(Dragon.ShootFunc, idx.u25, u25)
     debug.setupvalue(Dragon.ShootFunc, idx.u26, u26)
-    ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Validator2"):FireServer(math.floor(u80 / u23 * 16777215), u26)
-    Net:WaitForChild("RE/ShootGunEvent"):FireServer(pos, { hit })
+    Dragon.Validator2:FireServer(math.floor(u80 / u23 * 16777215), u26)
+    Dragon.ShootRemote:FireServer(pos, { hit })
 end
 
 task.spawn(function()
     while GravityState.ScriptAlive and not Dragon.Ready do
+        if not Settings.Dragonstorm then
+            task.wait(1)
+            continue
+        end
         InitDragon()
         task.wait(1)
     end
     while GravityState.ScriptAlive do
+        if not Settings.Dragonstorm or ManualHopRequested then
+            task.wait(0.25)
+            continue
+        end
         task.wait()
         if not GravityState.ScriptAlive or ManualHopRequested or not Settings.Dragonstorm or IsWeaponLocked() then continue end
         local char = LocalPlayer.Character
         local tool = char and char:FindFirstChildOfClass("Tool")
-        if not tool or tool.Name ~= "Dragonstorm" then continue end
+        if not tool or tool.Name ~= "Dragonstorm" then
+            task.wait(0.1)
+            continue
+        end
         local targetRoot = CurrentTargetRoot
         local myRoot = GetHRP(LocalPlayer)
-        if not targetRoot or not targetRoot.Parent or not myRoot then continue end
-        if (targetRoot.Position - myRoot.Position).Magnitude > 450 then continue end
+        if not targetRoot or not targetRoot.Parent or not myRoot then
+            task.wait(0.08)
+            continue
+        end
+        if (targetRoot.Position - myRoot.Position).Magnitude > 450 then
+            task.wait(0.08)
+            continue
+        end
         FireDragonShot(targetRoot.Position, targetRoot)
     end
 end)
@@ -4860,17 +5103,20 @@ do
         end
     end
 
-    local function SweepLava(container)
+    local function SweepLavaChunked(container)
         if not container then return end
-        pcall(function()
-            for _, v in ipairs(container:GetDescendants()) do
-                CheckAndDestroyLava(v)
+        local ok, list = pcall(container.GetDescendants, container)
+        if not ok or type(list) ~= "table" then return end
+        local started = os.clock()
+        for i = 1, #list do
+            if not GravityState.ScriptAlive then return end
+            CheckAndDestroyLava(list[i])
+            if i % 800 == 0 and os.clock() - started >= 0.0025 then
+                task.wait()
+                started = os.clock()
             end
-        end)
+        end
     end
-
-    SweepLava(Workspace)
-    SweepLava(ReplicatedStorage)
 
     pcall(function()
         GravityState.Track(Workspace.DescendantAdded:Connect(CheckAndDestroyLava))
@@ -4878,10 +5124,8 @@ do
     end)
 
     task.spawn(function()
-        while GravityState.ScriptAlive do
-            task.wait(Settings.FPSBoost and 60 or 10)
-            if GravityState.ScriptAlive then SweepLava(Workspace) end
-        end
+        SweepLavaChunked(Workspace:FindFirstChild("Map") or Workspace)
+        SweepLavaChunked(ReplicatedStorage)
     end)
 end
 
@@ -4975,15 +5219,27 @@ local function CreateESP(p)
             barFG.BorderSizePixel = 0
             local c2 = Instance.new("UICorner", barFG)
             c2.CornerRadius = UDim.new(1, 0)
+            objs.InfoLabel = info
+            objs.HealthBarBG = barBG
+            objs.HealthBarFG = barFG
+        else
+            objs.InfoLabel = bill:FindFirstChild("InfoLabel")
+            objs.HealthBarBG = bill:FindFirstChild("HealthBarBG")
+            objs.HealthBarFG = objs.HealthBarBG and objs.HealthBarBG:FindFirstChild("HealthBarFG")
         end
         objs.Billboard = bill
+        objs.LastText = nil
+        objs.LastFontSize = nil
     end
 end
 
-local function UpdateESPText(p, bill, hum, hrp, myHRP)
-    local info = bill:FindFirstChild("InfoLabel")
-    local barBG = bill:FindFirstChild("HealthBarBG")
-    local barFG = barBG and barBG:FindFirstChild("HealthBarFG")
+local function UpdateESPText(p, objs, hum, hrp, myHRP)
+    local bill = objs and objs.Billboard
+    if not bill then return end
+    local info = objs.InfoLabel or bill:FindFirstChild("InfoLabel")
+    local barBG = objs.HealthBarBG or bill:FindFirstChild("HealthBarBG")
+    local barFG = objs.HealthBarFG or (barBG and barBG:FindFirstChild("HealthBarFG"))
+    objs.InfoLabel, objs.HealthBarBG, objs.HealthBarFG = info, barBG, barFG
     if info then
         local display = ""
         if Settings.ESP_ShowName then
@@ -5008,18 +5264,29 @@ local function UpdateESPText(p, bill, hum, hrp, myHRP)
             line = line .. '<font color="#FFFFFF">[' .. math.floor((myHRP.Position - hrp.Position).Magnitude) .. 'm]</font>'
         end
         if line ~= "" then display = display .. line end
-        info.Text = display
-        info.TextSize = Settings.ESP_FontSize
+        if objs.LastText ~= display then
+            objs.LastText = display
+            info.Text = display
+        end
+        if objs.LastFontSize ~= Settings.ESP_FontSize then
+            objs.LastFontSize = Settings.ESP_FontSize
+            info.TextSize = Settings.ESP_FontSize
+        end
     end
     if barBG and barFG then
-        barBG.Visible = Settings.ESP_ShowHealth
-        if Settings.ESP_ShowHealth then
+        local showHP = Settings.ESP_ShowHealth == true
+        if barBG.Visible ~= showHP then barBG.Visible = showHP end
+        if showHP then
             local pct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-            barFG.Size = UDim2.fromScale(pct, 1)
-            if pct > 0.5 then
-                barFG.BackgroundColor3 = Color3.fromRGB(255 * (1 - pct) * 2, 255, 50)
-            else
-                barFG.BackgroundColor3 = Color3.fromRGB(255, 255 * pct * 2, 50)
+            local roundedPct = math.floor(pct * 200 + 0.5) / 200
+            if objs.LastPct ~= roundedPct then
+                objs.LastPct = roundedPct
+                barFG.Size = UDim2.fromScale(pct, 1)
+                if pct > 0.5 then
+                    barFG.BackgroundColor3 = Color3.fromRGB(255 * (1 - pct) * 2, 255, 50)
+                else
+                    barFG.BackgroundColor3 = Color3.fromRGB(255, 255 * pct * 2, 50)
+                end
             end
         end
     end
@@ -5027,25 +5294,33 @@ end
 
 task.spawn(function()
     while GravityState.ScriptAlive do
-        task.wait(0.1)
-        if not GravityState.ScriptAlive then break end
-        if Settings.ESP then
-            local myHRP = GetHRP(LocalPlayer)
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LocalPlayer then
-                    local char = p.Character
-                    local head = char and char:FindFirstChild("Head")
-                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                    local hum = char and char:FindFirstChildOfClass("Humanoid")
-                    if head and hrp and hum and hum.Health > 0 then
-                        CreateESP(p)
-                        local objs = ESPObjects[p]
-                        if objs and objs.Billboard then
-                            UpdateESPText(p, objs.Billboard, hum, hrp, myHRP)
-                        end
-                    else
-                        RemoveESP(p)
+        if not Settings.ESP then
+            if next(ESPObjects) ~= nil then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    RemoveESP(p)
+                end
+                table.clear(ESPObjects)
+            end
+            task.wait(0.4)
+            continue
+        end
+        task.wait((Settings.UltraFixLag or Settings.FPSBoost) and 0.2 or 0.12)
+        if not GravityState.ScriptAlive or not Settings.ESP then continue end
+        local myHRP = GetHRP(LocalPlayer)
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                local char = p.Character
+                local head = char and char:FindFirstChild("Head")
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if head and hrp and hum and hum.Health > 0 then
+                    CreateESP(p)
+                    local objs = ESPObjects[p]
+                    if objs and objs.Billboard then
+                        UpdateESPText(p, objs, hum, hrp, myHRP)
                     end
+                else
+                    RemoveESP(p)
                 end
             end
         end
@@ -5107,6 +5382,7 @@ local LastSaveOk = false
 local RefreshSylPhinUI
 
 function SaveConfig(silent)
+    GravityState.ConfigDirty = false
     EnsureConfigFolder()
     for _, key in ipairs({ "BountyBase", "AutoBountyBountyBase", "AutoBountyEarned", "AutoBountyRunTime" }) do
         Settings[key] = nil
@@ -5194,7 +5470,10 @@ local function LoadConfig(silent)
         end
         Settings.ConfigVersion = 2
     end
-    Stay.Performance:SetEnabled(Settings.FPSBoost == true)
+    Settings.FPSCap = Stay.Performance:NormalizeCap(Settings.FPSCap)
+    Stay.Performance:SetMode(Settings.FPSBoost == true, Settings.UltraFixLag == true)
+    Stay.Performance:ApplyFPSCap(Settings.FPSCap, false)
+    Stay.Performance:Set3DRenderDisabled(Settings.Disable3DRender == true)
     RJR.TweenSpeed = math.clamp(tonumber(Settings.CustomTweenSpeed) or 200, 50, 220)
     SafeCall(RJR.ApplyWaterWalk, RJR, Settings.WaterWalk == true)
     ConfigLoading = true
@@ -5285,12 +5564,14 @@ end
 -- ═══════════════════════════════════════════════════════════════
 task.spawn(function()
     while GravityState.ScriptAlive do
-        task.wait(1)
-        if GravityState.ScriptAlive and not ConfigLoading then
+        task.wait(2)
+        if GravityState.ScriptAlive and not ConfigLoading and GravityState.ConfigDirty then
             local ok, snapshot = pcall(function() return HttpService:JSONEncode(Settings) end)
             if ok and snapshot and snapshot ~= getgenv().SylPhinLastSavedSnapshot then
                 SaveConfig(true)
                 getgenv().SylPhinLastSavedSnapshot = snapshot
+            else
+                GravityState.ConfigDirty = false
             end
         end
     end
@@ -5303,6 +5584,10 @@ task.spawn(function()
         ConfigLoading = true
         ApplyConfigTable(InjectedConfig)
     end
+    Settings.FPSCap = Stay.Performance:NormalizeCap(Settings.FPSCap)
+    Stay.Performance:SetMode(Settings.FPSBoost == true, Settings.UltraFixLag == true)
+    Stay.Performance:ApplyFPSCap(Settings.FPSCap, false)
+    Stay.Performance:Set3DRenderDisabled(Settings.Disable3DRender == true)
     GravityState.GravityFEnabled = Settings.GravityF ~= false
     if GravityState.GravityFEnabled then Settings.HoldWeapon = "Blox Fruit" end
     GravityState.RefreshTeamDelay()
@@ -5404,7 +5689,7 @@ function GravityState.Shutdown()
     end
     pcall(RJR.ApplyWaterWalk, RJR, false)
     if Stay.Performance then
-        pcall(Stay.Performance.SetEnabled, Stay.Performance, false)
+        pcall(Stay.Performance.Shutdown, Stay.Performance)
     end
     for _, plr in ipairs(Players:GetPlayers()) do
         pcall(RemoveESP, plr)
@@ -5429,6 +5714,7 @@ function SylPhinBridge.Get(flag)
     if subkey then return Settings.Hold[weapon] and Settings.Hold[weapon][subkey] end
     if weapon then return Settings.V4Only[weapon] end
     if key == "Language" then return LangMap.Normalize(Settings.Language) or "English" end
+    if key == "FPSCap" then return Stay.Performance:NormalizeCap(Settings.FPSCap) end
     if key == "UI_Scale" then return math.clamp(tonumber(Settings.UI_Scale) or 100, 50, 130) end
     if key == "Theme" then return Settings.Theme or "Abyss" end
     if key == "UI_Island" or key == "UI_IslandAuto" or key == "UI_Anim" or key == "UI_Orb" then
@@ -5491,6 +5777,7 @@ local function EquipAnyBypassAccessory()
 end
 
 function SylPhinBridge.Set(flag, value)
+    GravityState.ConfigDirty = true
     local key, weapon, subkey = ResolveBridgeFlag(flag)
     if subkey then
         Settings.Hold[weapon][subkey] = math.clamp(tonumber(value) or 0.1, 0.1, 1)
@@ -5560,6 +5847,9 @@ function SylPhinBridge.Set(flag, value)
         local env = getgenv and getgenv()
         local ui = type(env) == "table" and env.SylPhinUI or nil
         if ui and type(ui.SetScale) == "function" then pcall(ui.SetScale, Settings.UI_Scale) end
+    elseif flag == "FPSCap" then
+        Settings.FPSCap = Stay.Performance:NormalizeCap(value)
+        Stay.Performance:ApplyFPSCap(Settings.FPSCap, true)
     elseif flag == "Language" then
         local normalized = LangMap.Normalize(value) or "English"
         Settings.Language = normalized
@@ -5609,8 +5899,17 @@ function SylPhinBridge.Set(flag, value)
         ApplyPlayerRange(value)
     elseif flag == "HopBountyRange" then
         ApplyBountyRange(value)
-    elseif flag == "FPSBoost" then
-        Stay.Performance:SetEnabled(value == true)
+    elseif flag == "FPSBoost" or flag == "UltraFixLag" then
+        Stay.Performance:SetMode(Settings.FPSBoost == true, Settings.UltraFixLag == true)
+        if flag == "UltraFixLag" then
+            local env = getgenv and getgenv()
+            local ui = type(env) == "table" and env.SylPhinUI or nil
+            if ui and ui.Window and type(ui.Window.SetLite) == "function" then
+                pcall(ui.Window.SetLite, Settings.UltraFixLag == true or Settings.UI_Anim == false)
+            end
+        end
+    elseif flag == "Disable3DRender" then
+        Stay.Performance:Set3DRenderDisabled(value == true)
     elseif flag == "WaterWalk" then
         SafeCall(RJR.ApplyWaterWalk, RJR, value == true)
     end
@@ -5689,10 +5988,13 @@ getgenv().SylPhinBridge = SylPhinBridge
 task.spawn(function()
     local lastRosterUpdate = 0
     while GravityState.ScriptAlive do
-        task.wait(0.15)
-        if not GravityState.ScriptAlive then break end
         local ui = getgenv().SylPhinUI
+        local menuOpen = ui and ui.Window and type(ui.Window.IsVisible) == "function" and ui.Window.IsVisible() == true
+        task.wait(menuOpen and 0.15 or 0.25)
+        if not GravityState.ScriptAlive then break end
+        ui = getgenv().SylPhinUI
         if ui then
+            menuOpen = ui.Window and type(ui.Window.IsVisible) == "function" and ui.Window.IsVisible() == true
             local state, status = "Idle", T("Auto Bounty off")
             if LastCaughtError and string.find(string.lower(LastCaughtError), "risk") then
                 state, status = "Risk", tostring(LastCaughtError)
@@ -5725,7 +6027,8 @@ task.spawn(function()
                 pcall(ui.SetStats, HUD.GetStats())
             end
 
-            if os.clock() - lastRosterUpdate >= 0.5 then
+            local rosterInterval = menuOpen and 0.5 or 2.5
+            if os.clock() - lastRosterUpdate >= rosterInterval then
                 lastRosterUpdate = os.clock()
                 local roster = {}
                 for _, player in ipairs(Players:GetPlayers()) do
@@ -8175,6 +8478,7 @@ function SylPhinUI.CreateWindow(first, second)
 		BorderSizePixel = 0,
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(S.BaseSize.X, S.BaseSize.Y),
+		ZIndex = 10,
 	}, gui)
 	Corner(main, 14)
 	-- gradient border: accent glints in the top-left corner (static, zero runtime cost)
@@ -8713,6 +9017,7 @@ function SylPhinUI.CreateWindow(first, second)
 		Position = UDim2.new(0, 24, 0, 90),
 		Size = UDim2.fromOffset(0, 40),
 		AutomaticSize = AUTO_X,
+		ZIndex = 25,
 	}, gui)
 	Corner(floating, 11)
 	local floatingStroke = Stroke(floating, Theme.Accent, 1.4, 0.35)
@@ -8746,7 +9051,7 @@ function SylPhinUI.CreateWindow(first, second)
 
 	do
 		local fpsFrames, fpsClock, lastShownFps = 0, os.clock(), 60
-		Connect(RunService.RenderStepped, function()
+		Connect(RunService.Heartbeat, function()
 			fpsFrames += 1
 			local now = os.clock()
 			local elapsed = now - fpsClock
@@ -8770,6 +9075,7 @@ function SylPhinUI.CreateWindow(first, second)
 		BackgroundTransparency = 1,
 		Position = UDim2.new(1, -16, 1, -16),
 		Size = UDim2.new(0, 300, 1, -32),
+		ZIndex = 40,
 	}, gui)
 	ListLayout(toastHolder, 8, nil, Enum.HorizontalAlignment.Right, Enum.VerticalAlignment.Bottom)
 	local toastScale = Create("UIScale", { Scale = 1 }, toastHolder)
@@ -9345,12 +9651,12 @@ function SylPhinUI.CreateWindow(first, second)
 
 	local function ApplyDevice()
 		local mobile = win.Device == "Mobile"
-		local base = mobile and Vector2.new(740, 430) or S.BaseSize
+		local base = S.BaseSize
 		local viewport = Viewport()
 		local userMult = math.clamp(tonumber(S.UserScale) or 1, 0.5, 1.3)
 		local fit
 		if mobile then
-			fit = math.clamp(math.min(viewport.X * 0.56 / base.X, viewport.Y * 0.60 / base.Y), 0.30, 0.56)
+			fit = math.clamp(math.min(viewport.X * 0.62 / base.X, viewport.Y * 0.66 / base.Y), 0.30, 0.56)
 		else
 			fit = math.clamp(math.min(viewport.X * 0.94 / base.X, viewport.Y * 0.90 / base.Y), 0.45, 1)
 		end
@@ -9367,9 +9673,9 @@ function SylPhinUI.CreateWindow(first, second)
 		local auxMult = math.clamp(userMult, 0.65, 1.25)
 		floatingScale.Scale = (mobile and 0.70 or 1) * auxMult
 		toastScale.Scale = (mobile and 0.72 or 1) * auxMult
-		keyChip.Visible = not mobile
-		searchFrame.Size = UDim2.fromOffset(mobile and 170 or 220, 32)
-		local single = mobile or base.X < 640
+		keyChip.Visible = true
+		searchFrame.Size = UDim2.fromOffset(220, 32)
+		local single = base.X < 640
 		if single ~= S.SingleColumn then
 			S.SingleColumn = single
 			for _, page in ipairs(S.Pages) do
@@ -10078,10 +10384,23 @@ local VI_DICTIONARY = {
     ["PERFORMANCE"] = "HIỆU NĂNG",
     ["Performance"] = "Hiệu Năng",
     ["Lighter game, safer movement"] = "Giảm lag và di chuyển an toàn trên biển",
+    ["FPS optimization for Mobile, PC & Emulator"] = "Tối ưu FPS cho Mobile, PC và Máy ảo",
     ["Water walk"] = "Đi trên mặt nước",
     ["Protects chase and Soru over water"] = "Chống rơi xuống biển khi truy đuổi và dùng Soru",
     ["FPS boost"] = "Tăng FPS (Giảm đồ họa)",
     ["Simplifies map and effects"] = "Tối giản bản đồ và hiệu ứng kỹ năng",
+    ["Disables shadows, post-effects and skill particles"] = "Tắt bóng đổ, hiệu ứng ánh sáng và hạt chiêu thức",
+    ["Ultra Fix Lag (Mobile / Emulator)"] = "Siêu Giảm Lag (Mobile / Máy ảo)",
+    ["Strips mesh textures, accessories and skill audio"] = "Xóa vân bề mặt, ẩn phụ kiện và tắt âm thanh chiêu",
+    ["FPS Cap / Unlock"] = "Giới hạn / Mở khóa FPS",
+    ["30-45 for Emulator/AFK, 120-Unlimited for PC"] = "30-45 cho Máy ảo/Treo máy, 120-Không giới hạn cho PC",
+    ["Default"] = "Mặc định",
+    ["Unlimited"] = "Không giới hạn",
+    ["Disable 3D Render (AFK / Emulator)"] = "Tắt Render 3D (Treo máy / Máy ảo)",
+    ["Black screen AFK mode, cuts 80% CPU/GPU usage"] = "Màn hình đen treo máy, giảm ~80% tải CPU/GPU",
+    ["3D RENDERING PAUSED"] = "ĐÃ TẮT RENDER 3D (TREO MÁY / MÁY ẢO)",
+    ["AFK / Emulator power-saving mode is active. Auto Bounty keeps running normally."] = "Chế độ tiết kiệm CPU/GPU đang bật. Auto Bounty vẫn hoạt động bình thường.",
+    ["Resume 3D Render"] = "Bật lại hiển thị 3D",
 
     ["ESP"] = "ĐỊNH VỊ NGƯỜI CHƠI (ESP)",
     ["Player overlays"] = "Hiển thị thông tin người chơi qua tường",
@@ -10728,9 +11047,18 @@ do
     CopyButton(section, "Copy Server ID", jobId, jobId)
     Button(section, "ManualHop", "Hop now", "Leaves as soon as combat allows it")
 
-    local performance = ServerTab:AddSection({ Name = "Performance", Desc = "Lighter game, safer movement", Icon = "sliders-horizontal" })
+    local performance = ServerTab:AddSection({ Name = "Performance", Desc = "FPS optimization for Mobile, PC & Emulator", Icon = "sliders-horizontal" })
     Toggle(performance, "WaterWalk", "Water walk", "Protects chase and Soru over water")
-    Toggle(performance, "FPSBoost", "FPS boost", "Simplifies map and effects")
+    Toggle(performance, "FPSBoost", "FPS boost", "Disables shadows, post-effects and skill particles")
+    Toggle(performance, "UltraFixLag", "Ultra Fix Lag (Mobile / Emulator)", "Strips mesh textures, accessories and skill audio", false, function(value)
+        Window.SetLite(value == true or Get("UI_Anim") == false)
+    end)
+    Dropdown(performance, "FPSCap", "FPS Cap / Unlock", {
+        "Default", "30 FPS", "45 FPS", "60 FPS", "120 FPS", "240 FPS", "Unlimited",
+    }, "30-45 for Emulator/AFK, 120-Unlimited for PC")
+    Toggle(performance, "Disable3DRender", "Disable 3D Render (AFK / Emulator)", "Black screen AFK mode, cuts 80% CPU/GPU usage", false, function(value)
+        if UI.SetRenderSaver then UI.SetRenderSaver(value == true) end
+    end)
 
     local esp = ServerTab:AddSection({ Name = "ESP", Desc = "Player overlays", Icon = "eye" })
     Toggle(esp, "ESP", "Enable ESP")
@@ -10741,6 +11069,90 @@ do
     Toggle(esp, "ESP_ShowPVP", "PvP state")
     Slider(esp, "ESP_FontSize", "Font size", 8, 28, 1, 14)
 end
+
+----------------------------------------------------------------------
+-- 3D RENDER SAVER BACKDROP (AFK / EMULATOR MODE)
+----------------------------------------------------------------------
+local RenderSaver = {}
+do
+    local backdrop = Box(Window.Gui, {
+        Name = "SylPhinRenderSaver",
+        BackgroundColor3 = Color3.fromRGB(9, 10, 15),
+        Position = UDim2.fromOffset(-100, -100),
+        Size = UDim2.new(1, 200, 1, 200),
+        Visible = false,
+        ZIndex = 1,
+    })
+    local card = Box(backdrop, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.52),
+        Size = UDim2.fromOffset(330, 136),
+        BackgroundColor3 = Theme.Card,
+        ZIndex = 2,
+    })
+    Round(card, 14)
+    local cardStroke = Instance.new("UIStroke")
+    cardStroke.Color = Theme.Stroke
+    cardStroke.Thickness = 1
+    cardStroke.Parent = card
+    local cardScale = Instance.new("UIScale")
+    cardScale.Scale = MOBILE and 0.78 or 1
+    cardScale.Parent = card
+
+    local saverTitle = Text(card, {
+        Position = UDim2.fromOffset(18, 16),
+        Size = UDim2.new(1, -36, 0, 20),
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        TextColor3 = Theme.AccentLight,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        Text = tr("3D RENDERING PAUSED"),
+        ZIndex = 3,
+    })
+    local saverDesc = Text(card, {
+        Position = UDim2.fromOffset(18, 40),
+        Size = UDim2.new(1, -36, 0, 36),
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        TextColor3 = Theme.SubText,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Text = tr("AFK / Emulator power-saving mode is active. Auto Bounty keeps running normally."),
+        ZIndex = 3,
+    })
+    local resumeBtn = Instance.new("TextButton")
+    resumeBtn.AutoButtonColor = false
+    resumeBtn.AnchorPoint = Vector2.new(0.5, 1)
+    resumeBtn.Position = UDim2.new(0.5, 0, 1, -14)
+    resumeBtn.Size = UDim2.new(1, -36, 0, 34)
+    resumeBtn.BackgroundColor3 = Theme.Accent
+    resumeBtn.BorderSizePixel = 0
+    resumeBtn.Font = Enum.Font.GothamBold
+    resumeBtn.TextSize = 12
+    resumeBtn.TextColor3 = Color3.new(1, 1, 1)
+    resumeBtn.Text = tr("Resume 3D Render")
+    resumeBtn.ZIndex = 3
+    resumeBtn.Parent = card
+    Round(resumeBtn, 9)
+    resumeBtn.Activated:Connect(function()
+        backdrop.Visible = false
+        if UI.Elements.Disable3DRender then
+            UI.Elements.Disable3DRender.Set(false)
+        end
+        Set("Disable3DRender", false)
+    end)
+
+    function RenderSaver.SetEnabled(enabled)
+        backdrop.Visible = enabled == true
+    end
+    function RenderSaver.RefreshLanguage()
+        setProp(saverTitle, "Text", tr("3D RENDERING PAUSED"))
+        setProp(saverDesc, "Text", tr("AFK / Emulator power-saving mode is active. Auto Bounty keeps running normally."))
+        setProp(resumeBtn, "Text", tr("Resume 3D Render"))
+    end
+end
+UI.SetRenderSaver = RenderSaver.SetEnabled
 
 ----------------------------------------------------------------------
 -- DYNAMIC ISLAND (top-centre HUD; tweens only on click / real changes)
@@ -10987,7 +11399,7 @@ do
         islandAuto = value == true
     end)
     Toggle(section, "UI_Anim", "Animations", "Off = instant, max fps", false, function(value)
-        Window.SetLite(value ~= true)
+        Window.SetLite(value ~= true or Get("UltraFixLag") == true)
     end)
     Toggle(section, "UI_Orb", "Floating button", "Keep the toggle button visible while the menu is open", false, function(value)
         orbWanted = value == true
@@ -11174,6 +11586,9 @@ function UI.SetLanguage(language, showToast)
     if UI.Elements.SkillComboList and UI.Elements.SkillComboList.Refresh then
         pcall(UI.Elements.SkillComboList.Refresh)
     end
+    if RenderSaver and RenderSaver.RefreshLanguage then
+        pcall(RenderSaver.RefreshLanguage)
+    end
     UI.RefreshPlayers()
     UI._refresh()
     if showToast and changed and not building then
@@ -11205,7 +11620,8 @@ genv.SylPhinUI = UI
 
 -- apply interface flags that have a local effect
 Island.SetVisible(Get("UI_Island") ~= false)
-Window.SetLite(Get("UI_Anim") == false)
+Window.SetLite(Get("UI_Anim") == false or Get("UltraFixLag") == true)
+UI.SetRenderSaver(Get("Disable3DRender") == true)
 -- cross-control locks reflect the loaded settings
 if Get("GravityF") == true then UI.SetLocked("HoldWeapon", true) end
 if Get("BypassTweenSpeed") == true then UI.SetLocked("CustomTweenSpeed", true) end
