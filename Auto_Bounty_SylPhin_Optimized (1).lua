@@ -5512,7 +5512,7 @@ do
                 task.wait(0.4)
                 continue
             end
-            task.wait(0.04)
+            task.wait(0.1)
             local hum = GetHumanoid(LocalPlayer)
             local hrp = GetHRP(LocalPlayer)
             if not hum or hum.Health <= 0 then
@@ -5950,7 +5950,7 @@ do
         VirtualUser:ClickButton1(ZERO_CLICK_VEC)
     end
     local function FastM1Weave(dist)
-        if dist > 30 or tick() - LastM1Time < 0.16 then return end
+        if dist > 32 or tick() - LastM1Time < 0.12 then return end
         LastM1Time = tick()
         pcall(TriggerVirtualM1Inner)
     end
@@ -5970,7 +5970,7 @@ do
         SkillCastToken += 1
         local token = SkillCastToken
         LastSkillCastTime = tick()
-        LockWeapon("skill", hold + 0.08)
+        LockWeapon("skill", hold + 0.04)
         UpdatePredictedSkillAim(root)
         InstallAimHooks(tool)
         local ok = SendSkillKey(key, hold, root)
@@ -6030,7 +6030,7 @@ do
                 if tool and #SkillList(weaponTip, tool) > 0 then
                     local ready = CollectReadySkills(weaponTip, tool)
                     if ready == "prep" or (type(ready) == "table" and #ready > 0) then
-                        LockWeapon("skill-prep", 0.25)
+                        LockWeapon("skill-prep", 0.14)
                         if EquipTool(tool) then
                             local tries = 0
                             while ready == "prep" and tries < 3 do
@@ -6082,7 +6082,7 @@ do
             while true do
                 if Settings.AutoBounty and not FleeActive and not HopActive() then
                     SafeCall(AutoSkillStep)
-                    task.wait(0.05)
+                    task.wait(0.03)
                 else
                     task.wait(0.25)
                 end
@@ -6720,7 +6720,7 @@ do
             local startTime = tick()
             SafeCall(PerformFastAttack)
             local elapsed = tick() - startTime
-            task.wait(math.max(0.1 - elapsed, 0.08))
+            task.wait(math.max(0.075 - elapsed, 0.065))
         end
     end)
 
