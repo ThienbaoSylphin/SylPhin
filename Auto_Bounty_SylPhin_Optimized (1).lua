@@ -381,101 +381,10 @@ do
     end
 end
 
-local LangEnglish = (function()
-    local env = getgenv and getgenv()
-    if type(env) ~= "table" then return false end
-    local lang = env.Language
-    if type(lang) ~= "string" then lang = env.language end
-    if type(lang) ~= "string" then return false end
-    lang = string.lower(lang)
-    return lang == "english" or lang == "en" or lang == "eng"
-end)()
-
 local LangMap = {
-    ["Water Walk / Water Protection"] = "Water Walk / Water Protection",
-    ["Thickens the water plane and protects chase/Soru destinations"] = "Thickens the water plane and protects chase/Soru destinations",
-    ["V4 Only"] = "V4 Only",
-    ["Only cast this category's selected skills while transformed into V4"] = "Only cast this category's selected skills while transformed into V4",
-    ["FPS Boost"] = "FPS Boost",
-    ["Simplifies map and effects with frame-batched processing"] = "Simplifies map and effects with frame-batched processing",
-    ["Restoring visuals; the original flag is unavailable, rejoin to reset it"] = "Restoring visuals; the original flag is unavailable, rejoin to reset it",
-    ["Script is already running, do not execute again!"] = "Script is already running, do not execute again!",
-    ["Basic"] = "Basic",
-    ["Auto Bounty"] = "Auto Bounty",
-    ["Skill Config"] = "Skill Config",
-    ["Combat Settings"] = "Combat Settings",
-    ["Server"] = "Server",
-    ["Settings"] = "Settings",
-    ["Self"] = "Self",
-    ["Left the server"] = "Left the server",
-    ["Character not loaded"] = "Character not loaded",
-    ["Missing Humanoid/HRP"] = "Missing Humanoid/HRP",
-    ["Dead"] = "Dead",
-    ["In raid"] = "In raid",
-    ["Safe zone, not in combat"] = "Safe zone, not in combat",
-    ["PvP disabled"] = "PvP disabled",
-    ["1v1 arena"] = "1v1 arena",
-    ["Same team (Marines)"] = "Same team (Marines)",
-    ["Level unreadable"] = "Level unreadable",
-    ["Level gap > 700"] = "Level gap > 700",
-    ["Local character not ready"] = "Local character not ready",
-    ["Distance > 30000"] = "Distance > 30000",
-    ["Lock time reached"] = "Lock time reached",
-    ["Info panel update error"] = "Info panel update error",
-    ["Unknown"] = "Unknown",
-    ["Bounty"] = "Bounty",
-    ["Runtime"] = "Runtime",
-    ["Random"] = "Random",
-    ["Server Hop"] = "Server Hop",
-    ["No server matched the region filter, retrying later"] = "No server matched the region filter, retrying later",
-    ["Bounty at risk before teleport, aborted: keep ascending"] = "Bounty at risk before teleport, aborted: keep ascending",
-    ["No server matched player/bounty filters, relaxed\nHop to: %s | %d players | bounty %s"] = "No server matched player/bounty filters, relaxed\nHop to: %s | %d players | bounty %s",
-    ["Server matched\nRegion: %s | Players: %d | Bounty: %s"] = "Server matched\nRegion: %s | Players: %d | Bounty: %s",
-    ["Target appeared before teleport, cancelled"] = "Target appeared before teleport, cancelled",
-    ["Bounty at risk: hop blocked, ascending until it clears"] = "Bounty at risk: hop blocked, ascending until it clears",
-    ["No target in this server, hopping..."] = "No target in this server, hopping...",
-    ["Bounty became at risk during hop, aborted: keep ascending"] = "Bounty became at risk during hop, aborted: keep ascending",
-    ["Risk cleared, continuing hop"] = "Risk cleared, continuing hop",
-    ["Target %s no longer valid (%s), switching"] = "Target %s no longer valid (%s), switching",
-    ["Locked %s for %.0f s (limit %d s), switching (that player is skipped for %d s)"] = "Locked %s for %.0f s (limit %d s), switching (that player is skipped for %d s)",
-    ["Target appeared during hop, aborted and engaging"] = "Target appeared during hop, aborted and engaging",
-    ["Main loop error (auto recovered)"] = "Main loop error (auto recovered)",
-    ["Entered a new server, searching for a target"] = "Entered a new server, searching for a target",
-    [" Skills"] = " Skills",
-    [" Charge"] = " Charge",
-    ["Melee"] = "Melee",
-    ["Sword"] = "Sword",
-    ["Fruit"] = "Fruit",
-    ["Gun"] = "Gun",
-    ["Fast Attack"] = "Fast Attack",
-    ["Fruit M1"] = "Fruit M1",
-    ["Dragonstorm"] = "Dragonstorm",
-    ["Void Fruit M1"] = "Void Fruit M1",
-    ["Combat Assist"] = "Combat Assist",
-    ["Auto Enable PvP"] = "Auto Enable PvP",
-    ["Auto Buso"] = "Auto Buso",
-    ["Auto Ken"] = "Auto Ken",
-    ["Auto V3"] = "Auto V3",
-    ["Auto use race V3 ability"] = "Auto use race V3 ability",
-    ["Max Stay Per Server (s)"] = "Max Stay Per Server (s)",
-    ["Server stay reached %d min, hopping as soon as the bounty risk clears"] = "Server stay reached %d min, hopping as soon as the bounty risk clears",
-    ["Auto Soru"] = "Auto Soru",
-    ["Auto Flee"] = "Auto Flee",
-    ["Flee HP threshold (%)"] = "Flee HP threshold (%)",
-    ["Hold Weapon"] = "Hold Weapon",
-    ["Select Team"] = "Select Team",
-    ["Enable ESP"] = "Enable ESP",
-    ["Show Name"] = "Show Name",
-    ["Show Level"] = "Show Level",
-    ["Show Health"] = "Show Health",
-    ["Show Distance"] = "Show Distance",
-    ["Show PvP State"] = "Show PvP State",
-    ["Font Size"] = "Font Size",
-    ["Server Region"] = "Server Region",
-    ["Hop Player Range"] = "Hop Player Range",
-    ["Only hop to servers within this player range"] = "Only hop to servers within this player range",
-    ["Hop Bounty Range"] = "Hop Bounty Range",
-    ["Only hop to servers above this bounty"] = "Only hop to servers above this bounty",
+    ["Restoring visuals; the original flag is unavailable, rejoin to reset it"] = "Đang khôi phục đồ họa; vào lại server để đặt lại hoàn toàn",
+    ["Main loop error (auto recovered)"] = "Lỗi vòng lặp chính (đã tự khôi phục)",
+    ["Random"] = "Ngẫu nhiên",
     ["> 3M"] = "> 3M",
     ["> 5M"] = "> 5M",
     ["> 10M"] = "> 10M",
@@ -483,51 +392,53 @@ local LangMap = {
     ["> 25M"] = "> 25M",
     ["> 35M"] = "> 35M",
     ["> 50M"] = "> 50M",
-    ["Manual Hop"] = "Manual Hop",
-    ["Current Server ID"] = "Current Server ID",
-    ["Lock Time"] = "Lock Time",
-    ["Executor does not support writefile"] = "Executor does not support writefile",
-    ["This executor does not support writefile"] = "This executor does not support writefile",
-    ["This executor does not support readfile"] = "This executor does not support readfile",
-    ["Save Config"] = "Save Config",
-    ["Save Config Failed"] = "Save Config Failed",
-    ["Serialize failed: "] = "Serialize failed: ",
-    [" / fallback failed too: "] = " / fallback failed too: ",
-    ["\n(settings will not be saved, check executor permissions)"] = "\n(settings will not be saved, check executor permissions)",
-    ["Failed to hook auto save on some tabs, changes there may not be written:\n"] = "Failed to hook auto save on some tabs, changes there may not be written:\n",
-    ["[ PVP ON ]"] = "[ PVP ON ]",
+    ["[ PVP ON ]"] = "[ BẬT PVP ]",
+    ["[ PVP OFF ]"] = "[ TẮT PVP ]",
     ["；"] = "; ",
-    ["[ PVP OFF ]"] = "[ PVP OFF ]",
-    ["Saved to "] = "Saved to ",
-    ["Save failed: "] = "Save failed: ",
-    ["Load Config"] = "Load Config",
-    ["Config file not found"] = "Config file not found",
-    ["Read failed"] = "Read failed",
-    ["Invalid config format"] = "Invalid config format",
-    ["Old config detected, skill charge unified to "] = "Old config detected, skill charge unified to ",
-    [" s"] = " s",
-    ["Config loaded and applied"] = "Config loaded and applied",
-    ["Config Save"] = "Config Save",
-    ["Auto Save On Change"] = "Auto Save On Change",
-    ["Auto Load On Start"] = "Auto Load On Start",
-    ["Delete Config"] = "Delete Config",
-    ["Export Config to Clipboard"] = "Export Config to Clipboard",
-    ["Copies getgenv().Config = {...}; paste it before the loader line to import"] = "Copies getgenv().Config = {...}; paste it before the loader line to import",
-    ["Config file deleted"] = "Config file deleted",
-    ["No config to delete"] = "No config to delete",
-    ["Script loaded"] = "Script loaded",
-    ["WindUI failed to load: put windui.lua in the executor root, or check your network"] = "WindUI failed to load: put windui.lua in the executor root, or check your network",
-    ["Auto Save"] = "Auto Save",
-    ["Missing UI widgets: "] = "Missing UI widgets: ",
-    ["Widget callback error: "] = "Widget callback error: ",
-    ["DC Server"] = "DC Server",
-    ["Click to Copy DC Link"] = "Click to Copy DC Link",
-    ["Copied"] = "Copied",
-    ["DC link copied"] = "DC link copied",
+    ["Serialize failed: "] = "Lỗi mã hóa cấu hình: ",
+    [" / fallback failed too: "] = " / lưu dự phòng cũng thất bại: ",
+    ["File API unavailable; settings are saved for this executor session only."] = "Executor không hỗ trợ lưu file; chỉ lưu trong phiên hiện tại.",
+    ["Disk saving is unavailable; settings are kept for this executor session."] = "Không thể lưu file; cài đặt vẫn được giữ trong phiên chạy này.",
+    ["All-server earned total reset"] = "Đã đặt lại tổng bounty kiếm được ở mọi server",
+    ["Electric Claw and Both are only available on PC"] = "Electric Claw và Cả hai chỉ dùng được trên PC",
+    ["Select that skill below first"] = "Hãy bật chiêu đó ở mục vũ khí bên dưới trước",
+    ["Settings saved"] = "Đã lưu cài đặt",
+    ["Settings could not be saved to a file"] = "Không thể lưu cài đặt ra file",
+    ["Settings loaded"] = "Đã tải cài đặt",
+    ["No saved settings were found"] = "Không tìm thấy cài đặt đã lưu",
+    ["Auto Bounty off"] = "Auto Bounty đang tắt",
+    ["Escaping low health"] = "Đang bay trốn do máu thấp",
+    ["Hopping to another server"] = "Đang đổi sang server khác",
+    ["Inf Range"] = "Tầm đánh vô hạn (Inf Range)",
+    ["Chasing "] = "Đang săn ",
+    ["Searching for targets"] = "Đang tìm mục tiêu",
+    ["Recovering from Haunted Ship"] = "Đang thoát khỏi Tàu Ma",
+    ["COMBAT"] = "ĐANG PK",
+    ["PLAYERS"] = "NGƯỜI CHƠI",
 }
 
+function LangMap.Normalize(value)
+    if type(value) == "string" then
+        local clean = string.lower((value:gsub("^%s+", ""):gsub("%s+$", "")))
+        if clean == "tiếng việt" or clean == "tieng viet" or clean == "vietnamese" or clean == "vi" or clean == "vn" or clean == "vie" then
+            return "Tiếng Việt"
+        elseif clean == "english" or clean == "en" or clean == "eng" then
+            return "English"
+        end
+    end
+    return nil
+end
+
+local LangVietnamese = (function()
+    local env = getgenv and getgenv()
+    if type(env) ~= "table" then return false end
+    local raw = env.Language
+    if type(raw) ~= "string" then raw = env.language end
+    return LangMap.Normalize(raw) == "Tiếng Việt"
+end)()
+
 local function T(text)
-    if not LangEnglish then return text end
+    if not LangVietnamese then return text end
     return LangMap[text] or text
 end
 
@@ -613,6 +524,7 @@ local Settings = {
     WebhookEnabled = false,
     WebhookUrl = "",
     HideWebhookUsername = false,
+    Language = LangVietnamese and "Tiếng Việt" or "English",
     SelectTeam = "Pirates",
     MaxStaySeconds = 360,
     ConfigVersion = 2
@@ -660,6 +572,8 @@ local function ApplyConfigTable(data)
             end
         end
     end
+    Settings.Language = LangMap.Normalize(Settings.Language) or (LangVietnamese and "Tiếng Việt" or "English")
+    LangVietnamese = Settings.Language == "Tiếng Việt"
     return true
 end
 
@@ -2107,7 +2021,9 @@ task.spawn(function()
                 pcall(FlyStop)
                 local reached = FormatRewardInteger(currentReward)
                 local rewardLabel = "Bounty/Honor"
-                local kickMessage = "SylPhin Auto Bounty\n" .. reached .. " " .. rewardLabel .. " reached"
+                local kickMessage = LangVietnamese
+                    and ("SylPhin Auto Bounty\nĐã đạt " .. reached .. " " .. rewardLabel)
+                    or ("SylPhin Auto Bounty\n" .. reached .. " " .. rewardLabel .. " reached")
 
                 -- Stop all bounty activity immediately, but do not kick while the
                 -- character is still in combat (including ordinary InCombat state).
@@ -2215,7 +2131,7 @@ local function ResetAllServerTotals()
     local persistentEnv = getgenv and getgenv()
     local ui = persistentEnv and persistentEnv.SylPhinUI
     if ui and type(ui.SetStats) == "function" then pcall(ui.SetStats, {TotalEarned = 0, TotalRuntimeBase = TotalRuntimeBase, Runtime = GetRunTime()}) end
-    if ui and type(ui.Notify) == "function" then pcall(ui.Notify, "All-server earned total reset", 2) end
+    if ui and type(ui.Notify) == "function" then pcall(ui.Notify, T("All-server earned total reset"), 2) end
 end
 
 local function ParseEarnedReward(message)
@@ -2343,22 +2259,36 @@ local function SendWebhookSummary(reason)
         players = "<a:white_arroww:1537868864975675523>",
     }
 
+    local botAvatarUrl = "https://files.catbox.moe/v6ez9y.png"
+    local gifUrl = "https://files.catbox.moe/2zuz04.gif"
+    local discordUrl = "https://discord.com/invite/MDvKCqDmRm"
+
     local team = (LocalPlayer.Team and LocalPlayer.Team.Name) or tostring(Settings.SelectTeam or "Unknown")
-    local teamColor = team == "Marines" and 0x1E90FF or 0xFF1A1A
+    local teamColor = team == "Marines" and 0x38BDF8 or 0x9B6DFF
     local elapsed = math.max(GetRunTime() - (RunTimeCarry or 0), 1)
+    local totalRuntime = math.max(GetRunTime(), 1)
     local perHour = (tonumber(LastEarned) or 0) / elapsed * 3600
     local bounty = GetMyBounty()
+    local sessionTimeText = string.format("%02d:%02d:%02d",
+        math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, math.floor(elapsed) % 60)
+    local totalTimeText = string.format("%02d:%02d:%02d",
+        math.floor(totalRuntime / 3600), math.floor(totalRuntime / 60) % 60, math.floor(totalRuntime) % 60)
+
     local killLines = {}
     for index, item in ipairs(RecentKills) do
         if index > 5 then break end
         local name = tostring(item.Name or "Unknown"):gsub("[`*|]", "")
-        killLines[#killLines + 1] = string.format("%s **%d.** %s • +%s",
-            E.pinkArrow, index, name, CompactWebhookNumber(item.Reward))
+        local kindTag = item.Kind == "Honor" and "Honor" or "Bounty"
+        killLines[#killLines + 1] = string.format("> %s `#%d` **%s** — **+%s** `%s`",
+            E.pinkArrow, index, name, CompactWebhookNumber(item.Reward), kindTag)
     end
-    if #killLines == 0 then killLines[1] = E.warning .. " No bounty kills recorded this server" end
+    if #killLines == 0 then
+        killLines[1] = "> " .. E.warning .. " *No bounty kills recorded in this server*"
+    end
 
     local hideWebhookIdentity = Settings.HideWebhookUsername == true
     local accountText = hideWebhookIdentity and "||Hidden||" or ("||" .. LocalPlayer.Name .. "||")
+    local hopReasonText = tostring(reason or "Server hop"):sub(1, 80)
     local avatarUrl = nil
 
     -- Resolve the current Roblox headshot to a direct CDN image URL.
@@ -2386,37 +2316,51 @@ local function SendWebhookSummary(reason)
         end
     end
 
-    local gifUrl = "https://i.imgur.com/QhA0Mot.gif"
-    local blank = "\226\128\139"
     local embed = {
-        title = E.wing1 .. "  SylPhin Auto Bounty  " .. E.wing2,
-        description = E.pinkArrow .. " **Server Summary**\n" .. E.players .. " Left server • `" ..
-            tostring(#Players:GetPlayers()) .. "/12` players • **" .. team .. "**",
+        author = {
+            name = "SYLPHIN PVP  •  BOUNTY TRACKER",
+            url = discordUrl,
+            icon_url = botAvatarUrl,
+        },
+        title = E.wing1 .. "  SylPhin Auto Bounty — Match Report  " .. E.wing2,
+        url = discordUrl,
+        description = table.concat({
+            "> " .. E.arrowName .. " **Account:** " .. accountText .. "  •  **Team:** `" .. team .. "`",
+            "> " .. E.players .. " **Lobby:** `" .. tostring(#Players:GetPlayers()) .. "/12`  •  **Trigger:** `" .. hopReasonText .. "`",
+            "> " .. E.hearts .. " **Discord:** [Join SylPhin PVP](" .. discordUrl .. ")",
+        }, "\n"),
         color = teamColor,
         fields = {
-            {name = E.beli .. " Earned This Server", value = "**+" .. CompactWebhookNumber(LastEarned) .. "**", inline = true},
-            {name = E.time .. " Time In Server", value = "**" .. string.format("%02d:%02d:%02d",
-                math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, math.floor(elapsed) % 60) .. "**", inline = true},
-            {name = blank, value = blank, inline = true},
-            {name = E.pepo .. " Kills", value = tostring(TotalKills), inline = true},
-            {name = E.bribe .. " Per Hour", value = "**" .. CompactWebhookNumber(perHour) .. "/h**", inline = true},
-            {name = blank, value = blank, inline = true},
-            {name = E.heartViwa .. " Current Bounty", value = "**" .. (bounty and FormatWebhookNumber(bounty) or "Unknown") .. "**", inline = true},
-            {name = E.warning .. " Hop Reason", value = "**" .. tostring(reason or "Server hop"):sub(1, 100) .. "**", inline = true},
-            {name = blank, value = blank, inline = true},
-            {name = E.pepo .. " Recent Kills", value = table.concat(killLines, "\n"), inline = false},
-            {name = E.players .. " All Servers",
-                value = E.bribe .. " Total earned **" .. CompactWebhookNumber(TotalEarned) ..
-                    "**\n" .. E.pepo .. " Total kills **" .. tostring(TotalKills) ..
-                    "**\n" .. E.time .. " Runtime **" .. string.format("%02d:%02d:%02d",
-                        math.floor(GetRunTime() / 3600), math.floor(GetRunTime() / 60) % 60,
-                        math.floor(GetRunTime()) % 60) .. "**",
-                inline = false},
-            {name = E.arrowName .. " Account", value = E.arrowName .. " " .. accountText, inline = false},
+            {
+                name = E.heartViwa .. " Current Bounty",
+                value = "**" .. (bounty and FormatWebhookNumber(bounty) or "Unknown") .. "**",
+                inline = true,
+            },
+            {
+                name = E.beli .. " Server Gain",
+                value = "**+" .. CompactWebhookNumber(LastEarned) .. "** (`" .. CompactWebhookNumber(perHour) .. "/h`)",
+                inline = true,
+            },
+            {
+                name = E.time .. " Time In Server",
+                value = "`" .. sessionTimeText .. "`",
+                inline = true,
+            },
+            {
+                name = E.foolsgold .. " All-Server Progress",
+                value = E.bribe .. " Earned: **+" .. CompactWebhookNumber(TotalEarned)
+                    .. "**   •   " .. E.pepo .. " Kills: **" .. tostring(TotalKills)
+                    .. "**   •   " .. E.time .. " Runtime: `" .. totalTimeText .. "`",
+                inline = false,
+            },
+            {
+                name = E.pepo .. " Recent Eliminations",
+                value = table.concat(killLines, "\n"),
+                inline = false,
+            },
         },
         image = {url = gifUrl},
-        footer = {text = E.hearts .. " Previous server summary • SylPhin " .. E.happy},
-        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        footer = { text = "SylPhin PVP • " .. os.date("%H:%M:%S %d/%m/%Y") },
     }
     -- Hide the avatar together with the username when identity hiding is enabled.
     if avatarUrl and not hideWebhookIdentity then
@@ -2427,7 +2371,11 @@ local function SendWebhookSummary(reason)
         Url = webhookUrl,
         Method = "POST",
         Headers = {["Content-Type"] = "application/json"},
-        Body = http:JSONEncode({username = "SylPhin Auto Bounty", embeds = {embed}}),
+        Body = http:JSONEncode({
+            username = "SylPhin PVP",
+            avatar_url = botAvatarUrl,
+            embeds = {embed},
+        }),
     })
     if not ok then
         warn("[SylPhin Webhook] Request failed: " .. tostring(response))
@@ -2629,6 +2577,7 @@ function HUD.QueueReExecute()
         lines[#lines + 1] = "getgenv().AutoBountyMinimizeOnResume = true"
     end
     lines[#lines + 1] = string.format("getgenv().AutoBountyRunTime = %.0f", HUD.GetRunTime and HUD.GetRunTime() or 0)
+    lines[#lines + 1] = string.format("getgenv().Language = %q", tostring(Settings.Language or "English"))
     lines[#lines + 1] = string.format([[
 local ok = pcall(function()
     loadstring(game:HttpGet(%q))()
@@ -2861,7 +2810,7 @@ task.spawn(function()
             if ok then
                 local env = getgenv and getgenv()
                 local ui = env and env.SylPhinUI
-                if ui and type(ui.SetStatus) == "function" then pcall(ui.SetStatus, "Hunting", "Recovering from Haunted Ship") end
+                if ui and type(ui.SetStatus) == "function" then pcall(ui.SetStatus, "Hunting", T("Recovering from Haunted Ship")) end
             end
         end
     end
@@ -4656,14 +4605,14 @@ end)
                     row.hp.TextColor3 = Color3.fromRGB(140, 140, 158)
                 end
                 local inCombat = char and char:GetAttribute("InCombat") == true
-                row.combat.Text = inCombat and "COMBAT" or ""
+                row.combat.Text = inCombat and T("COMBAT") or ""
                 row.combat.TextColor3 = Color3.fromRGB(251, 146, 60)
                 row.combat.TextSize = mob and 8 or FS
             end
             for plr, row in pairs(rows) do
                 if not seen[plr] then row.frame:Destroy(); rows[plr] = nil end
             end
-            title.Text = "PLAYERS (" .. count .. ")"
+            title.Text = T("PLAYERS") .. " (" .. count .. ")"
         end
 
         task.spawn(function()
@@ -5127,7 +5076,7 @@ function SaveConfig(silent)
         if decodedOk and type(decoded) == "table" then env.Config = decoded end
     end
     if type(writefile) ~= "function" then
-        LastSaveError = "File API unavailable; settings are saved for this executor session only."
+        LastSaveError = T("File API unavailable; settings are saved for this executor session only.")
         LastSaveOk = false
         return false
     end
@@ -5352,6 +5301,7 @@ function SylPhinBridge.Get(flag)
     local key, weapon, subkey = ResolveBridgeFlag(flag)
     if subkey then return Settings.Hold[weapon] and Settings.Hold[weapon][subkey] end
     if weapon then return Settings.V4Only[weapon] end
+    if key == "Language" then return LangMap.Normalize(Settings.Language) or "English" end
     if key == "Theme" then return Settings.Theme or "Abyss" end
     if key == "UI_Island" or key == "UI_IslandAuto" or key == "UI_Anim" or key == "UI_Orb" then
         if Settings[key] == nil then return true end
@@ -5473,10 +5423,18 @@ function SylPhinBridge.Set(flag, value)
             local ui = type(env) == "table" and env.SylPhinUI or nil
             local dropdown = ui and ui.Elements and ui.Elements.InfRangeMode
             if dropdown and type(dropdown.Set) == "function" then pcall(dropdown.Set, "DragonHeart") end
-            if ui and type(ui.Notify) == "function" then pcall(ui.Notify, "Electric Claw and Both are only available on PC", 3) end
+            if ui and type(ui.Notify) == "function" then pcall(ui.Notify, T("Electric Claw and Both are only available on PC"), 3) end
         else
             Settings.InfRangeMode = value
         end
+    elseif flag == "Language" then
+        local normalized = LangMap.Normalize(value) or "English"
+        Settings.Language = normalized
+        LangVietnamese = normalized == "Tiếng Việt"
+        local env = getgenv and getgenv()
+        if type(env) == "table" then env.Language = normalized end
+        local ui = type(env) == "table" and env.SylPhinUI or nil
+        if ui and type(ui.SetLanguage) == "function" then pcall(ui.SetLanguage, normalized) end
     elseif flag == "SkillOrder" then
         Settings.SkillOrder = SylPhinBridge.ParseSkillOrder(value)
         if #Settings.SkillOrder == 0 then
@@ -5529,7 +5487,7 @@ function SylPhinBridge.Set(flag, value)
         local ui = env and env.SylPhinUI
         if not saved and type(env) == "table" and ui and not env.SylPhinSaveWarningShown then
             env.SylPhinSaveWarningShown = true
-            ui.Notify("Disk saving is unavailable; settings are kept for this executor session.", 4)
+            ui.Notify(T("Disk saving is unavailable; settings are kept for this executor session."), 4)
         end
     end
 end
@@ -5558,16 +5516,16 @@ function SylPhinBridge.Action(name)
             for _, item in ipairs(Settings.SkillOrder) do order[#order + 1] = item; if item == entry then exists = true end end
             if not exists and #order < 10 then order[#order + 1] = entry; SylPhinBridge.Set("SkillOrder", order) end
         elseif ui then
-            ui.Notify("Select that skill below first", 2)
+            ui.Notify(T("Select that skill below first"), 2)
         end
     elseif name == "ClearComboSkills" then
         SylPhinBridge.Set("SkillOrder", {})
     elseif name == "SaveConfig" then
         local ok = SaveConfig(false)
-        if ui then ui.Notify(ok and "Settings saved" or (LastSaveError or "Settings could not be saved to a file"), 3) end
+        if ui then ui.Notify(ok and T("Settings saved") or (LastSaveError or T("Settings could not be saved to a file")), 3) end
     elseif name == "LoadConfig" then
         local ok = LoadConfig(false)
-        if ui then ui.Notify(ok and "Settings loaded" or "No saved settings were found", 3) end
+        if ui then ui.Notify(ok and T("Settings loaded") or T("No saved settings were found"), 3) end
     elseif name == "ExportConfig" then ConfigExport.CopyToClipboard(ConfigExport.Text(Settings))
     elseif name == "DeleteConfig" then
         for _, path in ipairs({CONFIG_FILE, CONFIG_FALLBACK_FILE, OLD_CONFIG_FILE, LEGACY_CONFIG_FILE}) do
@@ -5580,6 +5538,7 @@ end
 RefreshSylPhinUI = function()
     local ui = getgenv().SylPhinUI
     if not ui or type(ui.Elements) ~= "table" then return end
+    if type(ui.SetLanguage) == "function" then pcall(ui.SetLanguage, SylPhinBridge.Get("Language")) end
     for flag, element in pairs(ui.Elements) do
         if element and type(element.Set) == "function" then
             local value = SylPhinBridge.Get(flag)
@@ -5596,19 +5555,19 @@ task.spawn(function()
         task.wait(0.15)
         local ui = getgenv().SylPhinUI
         if ui then
-            local state, status = "Idle", "Auto Bounty off"
+            local state, status = "Idle", T("Auto Bounty off")
             if LastCaughtError and string.find(string.lower(LastCaughtError), "risk") then
                 state, status = "Risk", tostring(LastCaughtError)
             elseif FleeActive then
-                state, status = "Fleeing", "Escaping low health"
+                state, status = "Fleeing", T("Escaping low health")
             elseif HopPhase and HopPhase ~= "idle" then
-                state, status = "Hopping", "Hopping to another server"
+                state, status = "Hopping", T("Hopping to another server")
             elseif AutoBountyArmed and Settings.InfRange then
-                state, status = "Hunting", "Inf Range"
+                state, status = "Hunting", T("Inf Range")
             elseif AutoBountyArmed and CurrentTarget then
-                state, status = "Hunting", "Chasing " .. CurrentTarget.Name
+                state, status = "Hunting", T("Chasing ") .. CurrentTarget.Name
             elseif AutoBountyArmed then
-                state, status = "Hunting", "Searching for targets"
+                state, status = "Hunting", T("Searching for targets")
             end
             local targetName, hp, distance, angle
             if CurrentTarget and CurrentTargetRoot then
@@ -6288,8 +6247,10 @@ local function Translate(win, text, mode)
 end
 
 local function RegisterText(win, label, source, mode)
-	table.insert(win._texts, { Label = label, Source = source, Mode = mode })
+	local entry = { Label = label, Source = source, Mode = mode }
+	table.insert(win._texts, entry)
 	label.Text = Translate(win, source, mode)
+	return entry
 end
 
 ------------------------------------------------------------------------------
@@ -6497,12 +6458,13 @@ end
 
 -- The title is ALWAYS the first TextLabel child of a row (bridge reads it).
 local function RowTexts(win, row, o, rightInset, wrapDescription)
+	local titleSource = tostring(o.Name or o.Title or "")
 	local title = TextLabel(row, {
 		Name = "Title",
-		Text = tostring(o.Name or o.Title or ""),
 		Size = UDim2.new(1, -rightInset, 0, 18),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
+	local titleEntry = RegisterText(win, title, titleSource)
 	local description
 	local descText = o.Desc or o.Description
 	if descText and descText ~= "" then
@@ -6520,7 +6482,7 @@ local function RowTexts(win, row, o, rightInset, wrapDescription)
 		})
 		RegisterText(win, description, descText)
 	end
-	return title, description
+	return title, description, titleEntry
 end
 
 local function DescHeight(o)
@@ -6536,7 +6498,8 @@ local function FinishRow(win, S, section, row, ctrl, o, estimate)
 	row.LayoutOrder = section.Count
 	row.Parent = section.Container -- must stay the LAST child of Container
 	section.Est += estimate + 6
-	table.insert(section.Rows, { Row = row, Title = row:FindFirstChild("Title") })
+	local sourceName = type(o) == "table" and tostring(o.Name or o.Title or "") or ""
+	table.insert(section.Rows, { Row = row, Title = row:FindFirstChild("Title"), Source = sourceName })
 	rawset(ctrl, "Row", row)
 	rawset(ctrl, "Frame", rawget(ctrl, "Frame") or row)
 	rawset(ctrl, "Section", section)
@@ -6580,7 +6543,14 @@ local function FinishRow(win, S, section, row, ctrl, o, estimate)
 	rawset(ctrl, "SetTitle", Bind(ctrl, function(text)
 		local title = row:FindFirstChild("Title")
 		if title then
-			title.Text = tostring(text)
+			local newSource = tostring(text)
+			for _, item in ipairs(win._texts) do
+				if item.Label == title then
+					item.Source = newSource
+					break
+				end
+			end
+			title.Text = Translate(win, newSource)
 		end
 	end))
 	if not section.Card.Visible then
@@ -6764,7 +6734,7 @@ function Elements.Button(win, S, section, o)
 	local row = NewRow(true)
 	row.BackgroundTransparency = 0
 	row.BackgroundColor3 = Theme.Element
-	local title, _ = RowTexts(win, row, o, 22, true)
+	local title, _, titleEntry = RowTexts(win, row, o, 22, true)
 	Corner(row, 8)
 	Padding(row, 8, 10, 8, 10)
 	row.ClipsDescendants = true
@@ -6796,7 +6766,8 @@ function Elements.Button(win, S, section, o)
 	end)
 
 	ctrl.SetText = Bind(ctrl, function(text)
-		title.Text = tostring(text)
+		titleEntry.Source = tostring(text)
+		title.Text = Translate(win, titleEntry.Source)
 	end)
 	ctrl.Set = ctrl.SetText
 	ctrl.Fire = Bind(ctrl, function()
@@ -7088,12 +7059,12 @@ function Elements.Dropdown(win, S, section, o)
 			if #ctrl.Value > 0 then
 				local parts = {}
 				for index, value in ipairs(ctrl.Value) do
-					parts[index] = tostring(value)
+					parts[index] = Translate(win, tostring(value))
 				end
 				text = table.concat(parts, ", ")
 			end
 		elseif ctrl.Value ~= nil and ctrl.Value ~= "" then
-			text = tostring(ctrl.Value)
+			text = Translate(win, tostring(ctrl.Value))
 		end
 		valueText.Text = text or Translate(win, "None")
 		valueText.TextColor3 = text and Theme.Text or Theme.Muted
@@ -7102,7 +7073,13 @@ function Elements.Dropdown(win, S, section, o)
 			search.PlaceholderText = Translate(win, "Search...")
 		end
 	end
-	table.insert(win._refreshers, display)
+	table.insert(win._refreshers, function()
+		dirty = true
+		display()
+		if open then
+			rebuild()
+		end
+	end)
 
 	local function paint(button, value)
 		local selected = isSelected(value)
@@ -7135,11 +7112,12 @@ function Elements.Dropdown(win, S, section, o)
 		end
 		table.clear(optionButtons)
 
-		local filter = search and string.lower(search.Text) or ""
+		local filter = search and Utf8Lower(search.Text) or ""
 		visibleCount = 0
 		for index, value in ipairs(ctrl.Options) do
-			local text = tostring(value)
-			if filter == "" or string.find(string.lower(text), filter, 1, true) then
+			local rawText = tostring(value)
+			local text = Translate(win, rawText)
+			if filter == "" or string.find(Utf8Lower(rawText), filter, 1, true) or string.find(Utf8Lower(text), filter, 1, true) then
 				visibleCount += 1
 				local button = Create("TextButton", {
 					AutoButtonColor = false,
@@ -7369,6 +7347,7 @@ function Elements.Input(win, S, section, o)
 	local _, description = RowTexts(win, row, o, 0, false)
 	Padding(row, 5, 8, 5, 8)
 
+	local placeholderSource = tostring(o.Placeholder or o.PlaceholderText or "")
 	local boxY = description and 36 or 22
 	local box = Create("TextBox", {
 		Name = "Box",
@@ -7380,12 +7359,16 @@ function Elements.Input(win, S, section, o)
 		TextSize = 12,
 		TextColor3 = Theme.Text,
 		PlaceholderColor3 = Theme.Muted,
-		PlaceholderText = tostring(o.Placeholder or o.PlaceholderText or ""),
+		PlaceholderText = Translate(win, placeholderSource),
 		Text = ctrl.Default,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Position = UDim2.fromOffset(0, boxY),
 		Size = UDim2.new(1, 0, 0, 28),
 	}, row) -- direct child of the row (bridge reads Row:FindFirstChildWhichIsA("TextBox"))
+	local function refreshInputPlaceholder()
+		box.PlaceholderText = Translate(win, placeholderSource)
+	end
+	table.insert(win._refreshers, refreshInputPlaceholder)
 	Corner(box, 6)
 	local boxStroke = Stroke(box, Theme.Divider, 1)
 	Padding(box, 0, 10, 0, 10)
@@ -7419,7 +7402,8 @@ function Elements.Input(win, S, section, o)
 		return ctrl.Value
 	end)
 	ctrl.SetPlaceholder = Bind(ctrl, function(text)
-		box.PlaceholderText = tostring(text or "")
+		placeholderSource = tostring(text or "")
+		refreshInputPlaceholder()
 	end)
 
 	FinishRow(win, S, section, row, ctrl, o, boxY + 38)
@@ -7681,13 +7665,14 @@ function Elements.Label(win, S, section, o)
 		TextWrapped = true,
 		RichText = true,
 		TextYAlignment = Enum.TextYAlignment.Top,
-		Text = tostring(text or ""),
 	})
+	local labelEntry = RegisterText(win, label, tostring(text or ""))
 	Padding(row, 2, 8, 2, 8)
 
 	local proxy = { Type = "Label", Label = label, Instance = label }
 	proxy.SetText = Bind(proxy, function(value)
-		label.Text = tostring(value)
+		labelEntry.Source = tostring(value)
+		label.Text = Translate(win, labelEntry.Source)
 	end)
 	proxy.Set = proxy.SetText
 	proxy.Get = Bind(proxy, function()
@@ -7709,10 +7694,9 @@ function Elements.Label(win, S, section, o)
 			return nil
 		end,
 		__newindex = function(self, key, value)
-			if key == "Value" then
-				label.Text = tostring(value)
-			elseif key == "Text" then
-				label.Text = tostring(value)
+			if key == "Value" or key == "Text" then
+				labelEntry.Source = tostring(value)
+				label.Text = Translate(win, labelEntry.Source)
 			elseif forwarded[key] then
 				label[key] = value
 			else
@@ -7949,7 +7933,7 @@ function SylPhinUI.CreateWindow(first, second)
 		ConfigFolder = folder,
 		Flags = {},
 		Connections = {},
-		Dictionary = {},
+		Dictionary = type(opts.Dictionary) == "table" and opts.Dictionary or {},
 		Index = {},
 		Tabs = {},
 		Language = opts.Language or "English",
@@ -8292,7 +8276,7 @@ function SylPhinUI.CreateWindow(first, second)
 
 	local titleRow = Create("Frame", {
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -250, 0, 26),
+		Size = UDim2.new(1, -308, 0, 26),
 	}, header)
 	ListLayout(titleRow, 10, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
 	local badge = Create("Frame", {
@@ -8325,7 +8309,7 @@ function SylPhinUI.CreateWindow(first, second)
 		TextSize = 12,
 		TextColor3 = Theme.SubText,
 		Position = UDim2.fromOffset(0, 30),
-		Size = UDim2.new(1, -250, 0, 16),
+		Size = UDim2.new(1, -308, 0, 16),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 
@@ -8333,9 +8317,57 @@ function SylPhinUI.CreateWindow(first, second)
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 6),
-		Size = UDim2.fromOffset(250, 34),
+		Size = UDim2.fromOffset(304, 34),
 	}, header)
 	ListLayout(controls, 8, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Right, Enum.VerticalAlignment.Center)
+
+	local langPill = Create("TextButton", {
+		Name = "LangSwitch",
+		AutoButtonColor = false,
+		BackgroundColor3 = Theme.Element,
+		BackgroundTransparency = 0.2,
+		BorderSizePixel = 0,
+		Text = "",
+		Size = UDim2.fromOffset(0, 34),
+		AutomaticSize = AUTO_X,
+		LayoutOrder = -1,
+	}, controls)
+	Corner(langPill, 10)
+	local langStroke = Stroke(langPill, Theme.Accent, 1, 0.45)
+	Padding(langPill, 0, 10, 0, 10)
+	ListLayout(langPill, 6, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
+	local langIcon, paintLangIcon = DrawIcon(langPill, "globe", 13, Theme.AccentLight)
+	langIcon.LayoutOrder = 1
+	local langCodeLabel = TextLabel(langPill, {
+		Font = Fonts.Bold,
+		TextSize = 11,
+		TextColor3 = Theme.AccentLight,
+		Size = UDim2.fromOffset(0, 34),
+		AutomaticSize = AUTO_X,
+		LayoutOrder = 2,
+	})
+	S.UpdateLang = function()
+		langCodeLabel.Text = win.Language == VIETNAMESE and "VI" or "EN"
+	end
+	S.UpdateLang()
+	table.insert(win._refreshers, S.UpdateLang)
+	Connect(langPill.MouseEnter, function()
+		Tween(langPill, { BackgroundColor3 = Theme.ElementHover, BackgroundTransparency = 0 }, 0.15, nil, nil, "bg")
+		Tween(langStroke, { Transparency = 0.1 }, 0.15, nil, nil, "stroke")
+		paintLangIcon(Theme.Text)
+	end)
+	Connect(langPill.MouseLeave, function()
+		Tween(langPill, { BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.2 }, 0.15, nil, nil, "bg")
+		Tween(langStroke, { Transparency = 0.45 }, 0.15, nil, nil, "stroke")
+		paintLangIcon(Theme.AccentLight)
+	end)
+	Connect(langPill.Activated, function()
+		local nextLang = win.Language == VIETNAMESE and "English" or VIETNAMESE
+		win.SetLanguage(nextLang)
+		if type(opts.OnLanguageChanged) == "function" then
+			SafeCall(opts.OnLanguageChanged, nextLang)
+		end
+	end)
 
 	local activePill = Create("Frame", {
 		BackgroundColor3 = Theme.Element,
@@ -8744,6 +8776,7 @@ function SylPhinUI.CreateWindow(first, second)
 					local visible = query == ""
 						or titleHit
 						or (entry.Title ~= nil and string.find(Utf8Lower(entry.Title.Text), query, 1, true) ~= nil)
+						or (entry.Source ~= nil and entry.Source ~= "" and string.find(Utf8Lower(entry.Source), query, 1, true) ~= nil)
 					entry.Row.Visible = visible
 					anyVisible = anyVisible or visible
 				end
@@ -9636,7 +9669,7 @@ local LocalPlayer = Players.LocalPlayer
 local MOBILE = genv.SylPhinIsMobile == true
 
 local CREDIT_NAME = "SylPhin"
-local CREDIT_DISCORD = "SylPhin" -- put your Discord handle / invite here
+local CREDIT_DISCORD = "https://discord.com/invite/MDvKCqDmRm"
 
 ----------------------------------------------------------------------
 -- BRIDGE
@@ -9725,8 +9758,305 @@ local function setProp(object, property, value)
 end
 
 ----------------------------------------------------------------------
+-- LOCALIZATION (ENGLISH <-> TIẾNG VIỆT)
+----------------------------------------------------------------------
+local function normalizeLang(value)
+    local clean = string.lower((tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+    if clean == "tiếng việt" or clean == "tieng viet" or clean == "vietnamese" or clean == "vi" or clean == "vn" or clean == "vie" then
+        return "Tiếng Việt"
+    end
+    return "English"
+end
+
+local VI_DICTIONARY = {
+    -- Tabs & tab descriptions
+    ["Bounty"] = "Săn Bounty",
+    ["Hunt players, collect bounty and honor"] = "Săn người chơi, thu thập Bounty và Honor",
+    ["Skills"] = "Chiêu thức",
+    ["Skill rotation and optional combo"] = "Xoay vòng chiêu thức và chuỗi combo tùy chọn",
+    ["Server"] = "Máy chủ",
+    ["Server hop, performance and ESP"] = "Đổi server, tối ưu FPS và định vị ESP",
+    ["System"] = "Hệ thống",
+    ["Interface, config, webhook and credits"] = "Giao diện, ngôn ngữ, cấu hình và webhook",
+
+    -- Bounty tab sections & controls
+    ["LIVE STATUS"] = "TRẠNG THÁI TRỰC TIẾP",
+    ["Live Status"] = "Trạng Thái Trực Tiếp",
+    ["State, target and earnings"] = "Trạng thái, mục tiêu và thống kê bounty",
+    ["HUNT"] = "THIẾT LẬP SĂN",
+    ["Hunt"] = "Thiết Lập Săn",
+    ["Main switch and targeting"] = "Công tắc chính và khóa mục tiêu",
+    ["Auto Bounty"] = "Tự động săn Bounty",
+    ["Hunts players and collects bounty"] = "Tự động tìm và săn người chơi để lấy bounty",
+    ["Stop at target Bounty/Honor"] = "Dừng khi đạt mốc Bounty/Honor",
+    ["Kicks you once the target is reached"] = "Tự thoát game an toàn khi đạt đủ mốc đã đặt",
+    ["Target Bounty/Honor"] = "Mốc Bounty/Honor mục tiêu",
+    ["Movement tween speed (max 220)"] = "Tốc độ bay Tween (tối đa 220)",
+    ["Team"] = "Chọn phe",
+    ["Pirates"] = "Hải Tặc (Pirates)",
+    ["Marines"] = "Hải Quân (Marines)",
+    ["Hold Weapon"] = "Vũ khí cầm chính",
+    ["Melee"] = "Võ (Melee)",
+    ["Sword"] = "Kiếm (Sword)",
+    ["Blox Fruit"] = "Trái Ác Quỷ (Blox Fruit)",
+    ["Fruit"] = "Trái Ác Quỷ (Fruit)",
+    ["Gun"] = "Súng (Gun)",
+    ["Lock Player Time (s)"] = "Thời gian khóa mục tiêu (giây)",
+
+    ["ATTACKS"] = "ĐÒN ĐÁNH",
+    ["Attacks"] = "Đòn Đánh",
+    ["Damage helpers"] = "Hỗ trợ gây sát thương",
+    ["Fast Attack"] = "Đánh nhanh (Fast Attack)",
+    ["Fruit M1"] = "Đánh thường Trái Ác Quỷ (Fruit M1)",
+    ["Dragonstorm"] = "Súng Dragonstorm",
+    ["Needs the Dragonstorm gun"] = "Yêu cầu sở hữu súng Dragonstorm",
+    ["Instant Kill"] = "Kết liễu nhanh (Instant Kill)",
+
+    ["INSTANT TELEPORT & RANGE"] = "DỊCH CHUYỂN & TẦM ĐÁNH",
+    ["Instant Teleport & Range"] = "Dịch Chuyển & Tầm Đánh",
+    ["Reach far targets"] = "Tiếp cận mục tiêu ở khoảng cách xa",
+    ["Instant teleport"] = "Dịch chuyển tức thời (Gravity F)",
+    ["Instant TP on far targets"] = "Dịch chuyển ngay tới mục tiêu ở xa",
+    ["Inf Range"] = "Tầm đánh vô hạn (Inf Range)",
+    ["DragonHeart only on mobile"] = "Trên điện thoại chỉ hỗ trợ DragonHeart",
+    ["DragonHeart or Eclaw"] = "Sử dụng DragonHeart hoặc Electric Claw",
+    ["Inf Range mode"] = "Chế độ Inf Range",
+    ["Both"] = "Cả hai (Both)",
+    ["Electric Claw (PC only)"] = "Electric Claw (Chỉ PC)",
+    ["Both (PC only)"] = "Cả hai (Chỉ PC)",
+    ["Bypass Tween Speed"] = "Vượt giới hạn tốc độ Tween",
+
+    ["ASSIST"] = "HỖ TRỢ CHIẾN ĐẤU",
+    ["Assist"] = "Hỗ Trợ Chiến Đấu",
+    ["Automatic buffs"] = "Tự động bật kỹ năng bổ trợ",
+    ["Auto Enable PvP"] = "Tự động bật PvP",
+    ["Auto Buso"] = "Tự bật Haki Vũ Trang (Buso)",
+    ["Auto Ken"] = "Tự bật Haki Quan Sát (Ken)",
+    ["Auto V3"] = "Tự bật Tộc V3",
+    ["Auto V4"] = "Tự bật Tộc V4",
+    ["Auto Soru"] = "Tự dùng Soru",
+
+    ["SURVIVAL"] = "SINH TỒN",
+    ["Survival"] = "Sinh Tồn",
+    ["Escape when in danger"] = "Tự thoát hiểm khi máu thấp",
+    ["Auto Flee"] = "Tự động bay trốn",
+    ["Flies up when health is low"] = "Bay lên cao khi máu xuống dưới ngưỡng",
+    ["Flee HP Threshold (%)"] = "Ngưỡng máu bay trốn (%)",
+
+    ["PLAYERS"] = "NGƯỜI CHƠI TRONG SERVER",
+    ["Server roster and target state"] = "Danh sách người chơi và trạng thái mục tiêu",
+
+    -- Skills tab sections & controls
+    ["OPTIONAL SKILL COMBO"] = "CHUỖI COMBO TÙY CHỌN",
+    ["Optional Skill Combo"] = "Chuỗi Combo Tùy Chọn",
+    ["Up to 10 skills, in order"] = "Tối đa 10 chiêu theo đúng thứ tự",
+    ["Use this combo"] = "Sử dụng chuỗi combo này",
+    ["Off uses the selected-skill rotation"] = "Tắt sẽ tự xoay vòng mọi chiêu đã chọn bên dưới",
+    ["Choose a skill to add"] = "Chọn chiêu để thêm",
+    ["Add to combo"] = "Thêm vào combo",
+    ["The skill must be enabled in its weapon card below"] = "Chiêu phải được tích chọn ở thẻ vũ khí bên dưới",
+    ["No skills in the combo yet"] = "Chưa có chiêu nào trong combo",
+    ["Clear combo"] = "Xóa toàn bộ combo",
+    ["MELEE"] = "VÕ (MELEE)",
+    ["SWORD"] = "KIẾM (SWORD)",
+    ["FRUIT"] = "TRÁI ÁC QUỶ (FRUIT)",
+    ["GUN"] = "SÚNG (GUN)",
+    ["Skills used in the rotation"] = "Các chiêu được dùng khi chiến đấu",
+    ["Only while V4"] = "Chỉ dùng khi bật Tộc V4",
+    ["Z hold (s)"] = "Giữ chiêu Z (giây)",
+    ["X hold (s)"] = "Giữ chiêu X (giây)",
+    ["C hold (s)"] = "Giữ chiêu C (giây)",
+    ["V hold (s)"] = "Giữ chiêu V (giây)",
+    ["F hold (s)"] = "Giữ chiêu F (giây)",
+
+    -- Server tab sections & controls
+    ["SERVER HOP"] = "ĐỔI MÁY CHỦ (SERVER HOP)",
+    ["Server Hop"] = "Đổi Máy Chủ (Server Hop)",
+    ["Where to go next"] = "Bộ lọc tìm server tiếp theo",
+    ["Region"] = "Khu vực",
+    ["Random"] = "Ngẫu nhiên",
+    ["Players"] = "Số người chơi",
+    ["Min bounty"] = "Bounty tối thiểu",
+    ["Max stay (s)"] = "Thời gian ở tối đa (giây)",
+    ["Copy Server ID"] = "Sao chép ID Server",
+    ["Hop now"] = "Đổi server ngay",
+    ["Leaves as soon as combat allows it"] = "Rời server ngay khi hết trạng thái giao tranh",
+
+    ["PERFORMANCE"] = "HIỆU NĂNG",
+    ["Performance"] = "Hiệu Năng",
+    ["Lighter game, safer movement"] = "Giảm lag và di chuyển an toàn trên biển",
+    ["Water walk"] = "Đi trên mặt nước",
+    ["Protects chase and Soru over water"] = "Chống rơi xuống biển khi truy đuổi và dùng Soru",
+    ["FPS boost"] = "Tăng FPS (Giảm đồ họa)",
+    ["Simplifies map and effects"] = "Tối giản bản đồ và hiệu ứng kỹ năng",
+
+    ["ESP"] = "ĐỊNH VỊ NGƯỜI CHƠI (ESP)",
+    ["Player overlays"] = "Hiển thị thông tin người chơi qua tường",
+    ["Enable ESP"] = "Bật định vị ESP",
+    ["Name"] = "Hiển thị Tên",
+    ["Level"] = "Hiển thị Cấp độ",
+    ["Health"] = "Hiển thị Thanh máu",
+    ["Distance"] = "Hiển thị Khoảng cách",
+    ["PvP state"] = "Hiển thị Trạng thái PvP",
+    ["Font size"] = "Cỡ chữ ESP",
+
+    -- System tab sections & controls
+    ["INTERFACE & THEME"] = "GIAO DIỆN & NGÔN NGỮ",
+    ["Interface & Theme"] = "Giao Diện & Ngôn Ngữ",
+    ["Look and behaviour of the menu"] = "Ngôn ngữ, chủ đề màu và hiển thị menu",
+    ["Language"] = "Ngôn ngữ (Language)",
+    ["Switch between English and Vietnamese"] = "Chuyển đổi trực tiếp giữa Tiếng Anh và Tiếng Việt",
+    ["Theme"] = "Chủ đề màu (Theme)",
+    ["Applies after re-executing the script"] = "Áp dụng sau khi chạy lại script",
+    ["Violet"] = "Tím (Violet)",
+    ["Ember"] = "Cam Đỏ (Ember)",
+    ["Ocean"] = "Đại Dương (Ocean)",
+    ["Dynamic island"] = "Thanh trạng thái Dynamic Island",
+    ["Status pill at the top of the screen"] = "Thanh trạng thái nhỏ gọn ở đầu màn hình",
+    ["Island toasts"] = "Thông báo trên Dynamic Island",
+    ["Pop status changes on the island"] = "Hiện nhanh thay đổi trạng thái trên thanh Island",
+    ["Animations"] = "Hiệu ứng chuyển động",
+    ["Off = instant, max fps"] = "Tắt = phản hồi tức thì, tối ưu FPS",
+    ["Floating button"] = "Nút nổi mở nhanh (S)",
+    ["The S orb stays visible while the menu is open"] = "Luôn hiện nút chữ S ngay cả khi menu đang mở",
+    ["Left Ctrl hides / shows the menu. Click the island to expand it."] = "Nhấn Left Ctrl để ẩn / hiện menu. Bấm vào thanh Island để mở rộng.",
+
+    ["CONFIG MANAGEMENT"] = "QUẢN LÝ CẤU HÌNH",
+    ["Config Management"] = "Quản Lý Cấu Hình",
+    ["Per-account settings in AutoBountyMain"] = "Lưu cài đặt riêng cho từng tài khoản",
+    ["All settings are saved automatically after every change."] = "Mọi cài đặt đều được tự động lưu ngay sau khi thay đổi.",
+    ["Save Config"] = "Lưu cấu hình",
+    ["Load Config"] = "Tải cấu hình",
+    ["Export Config to Clipboard"] = "Xuất cấu hình vào bộ nhớ tạm",
+    ["Copies getgenv().Config = {...}"] = "Sao chép đoạn getgenv().Config = {...}",
+    ["Delete Config"] = "Xóa cấu hình đã lưu",
+    ["Reset All-Server Earned Totals"] = "Đặt lại tổng Bounty mọi server",
+
+    ["DISCORD WEBHOOK"] = "DISCORD WEBHOOK",
+    ["Discord Webhook"] = "Discord Webhook",
+    ["Server summary after each hop"] = "Gửi báo cáo tổng kết sau mỗi lần đổi server",
+    ["Enable server summaries"] = "Bật gửi báo cáo qua Webhook",
+    ["Webhook URL"] = "Đường dẫn Webhook (URL)",
+    ["Paste your Discord webhook URL"] = "Dán link Discord Webhook của bạn vào đây",
+    ["Hide username in webhook"] = "Ẩn tên tài khoản trên Webhook",
+    ["Replaces your Roblox username with Hidden"] = "Thay tên người chơi Roblox bằng Hidden",
+
+    ["CREDITS"] = "THÔNG TIN TÁC GIẢ",
+    ["Credits"] = "Thông Tin Tác Giả",
+    ["Made by " .. CREDIT_NAME .. "  ·  UI powered by SylPhinUI"] = "Phát triển bởi " .. CREDIT_NAME .. "  ·  Giao diện SylPhinUI",
+    ["Copy Discord"] = "Sao chép Discord",
+
+    -- Live Status, Dynamic Island, Roster & Toasts
+    ["Target"] = "Mục tiêu",
+    ["No target"] = "Chưa có mục tiêu",
+    ["This server"] = "Server này",
+    ["All servers"] = "Mọi server",
+    ["Per hour"] = "Mỗi giờ",
+    ["Kills"] = "Hạ gục",
+    ["Server stay"] = "Thời gian ở server",
+    ["Recent kills: "] = "Hạ gục gần đây: ",
+    ["Waiting for players..."] = "Đang chờ danh sách người chơi...",
+    ["No other players"] = "Không có người chơi khác",
+    ["Start Auto Bounty"] = "Bật Auto Bounty",
+    ["Stop Auto Bounty"] = "Dừng Auto Bounty",
+    ["Open menu"] = "Mở menu",
+    ["Skill"] = "Chiêu",
+    ["Unknown"] = "Không rõ",
+    ["Copied: "] = "Đã sao chép: ",
+    ["Clipboard is not supported by this executor"] = "Executor này không hỗ trợ sao chép vào bộ nhớ tạm",
+    ["Select that skill below first"] = "Hãy bật chiêu đó ở mục vũ khí bên dưới trước",
+    ["Settings saved"] = "Đã lưu cài đặt",
+    ["Settings could not be saved to a file"] = "Không thể lưu cài đặt ra file",
+    ["Settings loaded"] = "Đã tải cài đặt",
+    ["No saved settings were found"] = "Không tìm thấy cài đặt đã lưu",
+    ["All-server earned total reset"] = "Đã đặt lại tổng bounty kiếm được ở mọi server",
+    ["Electric Claw and Both are only available on PC"] = "Electric Claw và Cả hai chỉ dùng được trên PC",
+    ["Disk saving is unavailable; settings are kept for this executor session."] = "Không thể lưu file; cài đặt vẫn được giữ trong phiên chạy này.",
+}
+
+local TILE_HEADERS = {
+    English = {
+        ["Bounty"] = "BOUNTY",
+        ["This server"] = "THIS SERVER",
+        ["All servers"] = "ALL SERVERS",
+        ["Per hour"] = "PER HOUR",
+        ["Kills"] = "KILLS",
+        ["Players"] = "PLAYERS",
+    },
+    ["Tiếng Việt"] = {
+        ["Bounty"] = "BOUNTY",
+        ["This server"] = "SERVER NÀY",
+        ["All servers"] = "MỌI SERVER",
+        ["Per hour"] = "MỖI GIỜ",
+        ["Kills"] = "HẠ GỤC",
+        ["Players"] = "NGƯỜI CHƠI",
+    },
+}
+
+local STATE_LABELS_VI = {
+    Idle = "CHỜ",
+    Hunting = "ĐANG SĂN",
+    Fleeing = "ĐANG TRỐN",
+    Hopping = "ĐỔI SERVER",
+    Risk = "NGUY HIỂM",
+}
+
+local STATUS_EN_TO_VI = {
+    ["Auto Bounty off"] = "Auto Bounty đang tắt",
+    ["Escaping low health"] = "Đang bay trốn do máu thấp",
+    ["Hopping to another server"] = "Đang đổi sang server khác",
+    ["Inf Range"] = "Tầm đánh vô hạn (Inf Range)",
+    ["Searching for targets"] = "Đang tìm mục tiêu",
+    ["Recovering from Haunted Ship"] = "Đang thoát khỏi Tàu Ma",
+}
+local STATUS_VI_TO_EN = {}
+for enText, viText in pairs(STATUS_EN_TO_VI) do
+    STATUS_VI_TO_EN[viText] = enText
+end
+
+local REASON_LABELS = {
+    English = {
+        ATTACKING = "ATTACKING",
+        ELIGIBLE = "ELIGIBLE",
+        ["IN RAID"] = "IN RAID",
+        ["TEMP SKIP"] = "TEMP SKIP",
+        ["LOCKED OUT"] = "LOCKED OUT",
+        SKIPPED = "SKIPPED",
+        safe_zone = "SAFE ZONE",
+        pvp_disabled = "PVP OFF",
+        same_team = "SAME TEAM",
+        level_gap = "LEVEL GAP",
+        too_far = "TOO FAR",
+        friendly_pvp = "1V1 ARENA",
+        dead = "DEAD",
+        no_character = "LOADING",
+        missing_parts = "LOADING",
+        too_low = "OUT OF BOUNDS",
+    },
+    ["Tiếng Việt"] = {
+        ATTACKING = "ĐANG SĂN",
+        ELIGIBLE = "HỢP LỆ",
+        ["IN RAID"] = "ĐANG RAID",
+        ["TEMP SKIP"] = "TẠM BỎ QUA",
+        ["LOCKED OUT"] = "KHÓA BỎ QUA",
+        SKIPPED = "BỎ QUA",
+        safe_zone = "VÙNG AN TOÀN",
+        pvp_disabled = "TẮT PVP",
+        same_team = "CÙNG ĐỘI",
+        level_gap = "CHÊNH CẤP",
+        too_far = "QUÁ XA",
+        friendly_pvp = "ĐẤU 1V1",
+        dead = "ĐÃ CHẾT",
+        no_character = "ĐANG TẢI",
+        missing_parts = "ĐANG TẢI",
+        too_low = "NGOÀI BẢN ĐỒ",
+    },
+}
+
+----------------------------------------------------------------------
 -- WINDOW
 ----------------------------------------------------------------------
+local currentLang = normalizeLang(Get("Language"))
 local themeName = tostring(Get("Theme") or "Violet")
 if not Library.Themes[themeName] then themeName = "Violet" end
 
@@ -9742,6 +10072,8 @@ Window = Library.CreateWindow({
     About = "Auto Bounty",
     ConfigFolder = "AutoBountyMain",
     Theme = themeName,
+    Language = currentLang,
+    Dictionary = VI_DICTIONARY,
     ToggleKey = Enum.KeyCode.LeftControl,
     Device = MOBILE and "Mobile" or "PC",
     OnVisibleChanged = function(visible)
@@ -9749,9 +10081,51 @@ Window = Library.CreateWindow({
             Window.SetOrbVisible(orbWanted or not visible)
         end
     end,
+    OnLanguageChanged = function(nextLang)
+        local normalized = normalizeLang(nextLang)
+        if UI.SetLanguage then UI.SetLanguage(normalized, true) end
+        Set("Language", normalized)
+    end,
 })
 local Theme = Library.Theme
 UI.Window = Window
+
+local function isVi()
+    return Window and Window.Language == "Tiếng Việt"
+end
+local function tr(text)
+    text = tostring(text or "")
+    if Window and Window.Translate then
+        return Window.Translate(text)
+    end
+    return text
+end
+local function trState(state)
+    state = tostring(state or "Idle")
+    if isVi() then
+        return STATE_LABELS_VI[state] or string.upper(state)
+    end
+    return string.upper(state)
+end
+local function trStatus(text)
+    text = tostring(text or "")
+    if isVi() then
+        if STATUS_EN_TO_VI[text] then return STATUS_EN_TO_VI[text] end
+        local chased = text:match("^Chasing (.+)$")
+        if chased then return "Đang săn " .. chased end
+        return tr(text)
+    else
+        if STATUS_VI_TO_EN[text] then return STATUS_VI_TO_EN[text] end
+        local chasedVi = text:match("^Đang săn (.+)$")
+        if chasedVi then return "Chasing " .. chasedVi end
+        return text
+    end
+end
+local function trReason(reason)
+    local key = tostring(reason or "SKIPPED")
+    local map = isVi() and REASON_LABELS["Tiếng Việt"] or REASON_LABELS.English
+    return map[key] or key
+end
 
 local STATE_COLORS = {
     Idle = Color3.fromRGB(150, 150, 165),
@@ -9821,12 +10195,16 @@ local function NumberInput(section, flag, name, min, max, default, desc)
     end)
 end
 
-local function Dropdown(section, flag, name, options, desc, displayMap)
+local function Dropdown(section, flag, name, options, desc, displayMap, onChange)
     local value = Get(flag)
     if displayMap then value = displayMap(value) end
     local ctrl = section:AddDropdown({
         Name = name, Desc = desc, Values = options, Default = value,
-        Callback = function(selected) if not building then Set(flag, selected) end end,
+        Callback = function(selected)
+            if building then return end
+            if onChange then onChange(selected) end
+            Set(flag, selected)
+        end,
     })
     return Register(flag, ctrl, nil, displayMap)
 end
@@ -9858,9 +10236,9 @@ local function CopyButton(section, title, value, desc)
             local copy = setclipboard or toclipboard
             if copy then
                 pcall(copy, tostring(value))
-                UI.Notify("Copied: " .. tostring(value), 2)
+                UI.Notify(tr("Copied: ") .. tostring(value), 2)
             else
-                UI.Notify("Clipboard is not supported by this executor", 3)
+                UI.Notify(tr("Clipboard is not supported by this executor"), 3)
             end
         end,
     })
@@ -9929,7 +10307,9 @@ do
 
             -- stat tiles (2 x 3)
             Live.Tiles = {}
+            Live.TileCaptions = {}
             local labels = { "Bounty", "This server", "All servers", "Per hour", "Kills", "Players" }
+            local tileHeaderMap = TILE_HEADERS[currentLang] or TILE_HEADERS.English
             for index, caption in ipairs(labels) do
                 local column = (index - 1) % 3
                 local rowIndex = (index - 1) // 3
@@ -9939,7 +10319,7 @@ do
                     Size = UDim2.new(1 / 3, -4, 0, 44),
                 })
                 Round(tile, 8)
-                Text(tile, { Position = UDim2.fromOffset(9, 6), Size = UDim2.new(1, -12, 0, 12), TextSize = 10, Font = Enum.Font.GothamBold, TextColor3 = Theme.Muted, Text = string.upper(caption) })
+                Live.TileCaptions[caption] = Text(tile, { Position = UDim2.fromOffset(9, 6), Size = UDim2.new(1, -12, 0, 12), TextSize = 10, Font = Enum.Font.GothamBold, TextColor3 = Theme.Muted, Text = tileHeaderMap[caption] or string.upper(caption), TextTruncate = Enum.TextTruncate.AtEnd })
                 Live.Tiles[caption] = Text(tile, { Position = UDim2.fromOffset(9, 20), Size = UDim2.new(1, -12, 0, 18), TextSize = 14, Font = Enum.Font.GothamBold, Text = "-", TextTruncate = Enum.TextTruncate.AtEnd })
             end
             Live.Tiles["This server"].TextColor3 = Theme.AccentLight
@@ -10011,11 +10391,11 @@ do
     section:AddCustom({
         Name = "PlayersList",
         Build = function(frame)
-            PlayersView.Count = Text(frame, { Size = UDim2.new(1, 0, 0, 16), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = Theme.Muted, Text = "0 PLAYERS" })
+            PlayersView.Count = Text(frame, { Size = UDim2.new(1, 0, 0, 16), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = Theme.Muted, Text = isVi() and "0 NGƯỜI CHƠI" or "0 PLAYERS" })
             PlayersView.List = Text(frame, {
                 Position = UDim2.fromOffset(0, 20), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
                 TextSize = 12, Font = Enum.Font.Gotham, RichText = true, TextWrapped = true,
-                TextYAlignment = Enum.TextYAlignment.Top, LineHeight = 1.25, Text = "Waiting for players...",
+                TextYAlignment = Enum.TextYAlignment.Top, LineHeight = 1.25, Text = tr("Waiting for players..."),
                 TextColor3 = Theme.SubText,
             })
         end,
@@ -10064,6 +10444,7 @@ do
                 rowConnections[#rowConnections + 1] = button.Activated:Connect(callback)
             end
 
+            local lastComboOrder = {}
             function comboElement.Set(order)
                 for _, connection in ipairs(rowConnections) do connection:Disconnect() end
                 table.clear(rowConnections)
@@ -10071,8 +10452,9 @@ do
                     if child ~= layout then child:Destroy() end
                 end
                 order = type(order) == "table" and order or {}
+                lastComboOrder = order
                 if #order == 0 then
-                    Text(holder, { Size = UDim2.new(1, 0, 0, 22), TextSize = 11, Font = Enum.Font.Gotham, TextColor3 = Theme.Muted, Text = "No skills in the combo yet" })
+                    Text(holder, { Size = UDim2.new(1, 0, 0, 22), TextSize = 11, Font = Enum.Font.Gotham, TextColor3 = Theme.Muted, Text = tr("No skills in the combo yet") })
                     return
                 end
                 for index, entry in ipairs(order) do
@@ -10083,7 +10465,7 @@ do
                         Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -110, 1, 0),
                         Font = Enum.Font.GothamBold, TextSize = 12, RichText = true, TextTruncate = Enum.TextTruncate.AtEnd,
                         Text = string.format('<font color="%s">%d.</font>  %s  <font color="%s">%s</font>',
-                            toHex(Theme.Muted), index, escapeRich(weapon or "Skill"), toHex(Theme.AccentLight), key and string.upper(key) or ""),
+                            toHex(Theme.Muted), index, escapeRich(tr(weapon or "Skill")), toHex(Theme.AccentLight), key and string.upper(key) or ""),
                     })
                     miniButton(row, "chevron-down", 180, -66, function()
                         if index <= 1 then return end
@@ -10103,6 +10485,9 @@ do
                         Set("SkillOrder", nextOrder)
                     end)
                 end
+            end
+            function comboElement.Refresh()
+                comboElement.Set(lastComboOrder)
             end
         end,
     })
@@ -10224,13 +10609,13 @@ do
         button.Activated:Connect(callback)
         return button
     end
-    local toggleButton = islandButton("Start Auto Bounty", 0, true, function()
+    local toggleButton = islandButton(tr("Start Auto Bounty"), 0, true, function()
         local nextValue = Get("AutoBounty") ~= true
         if UI.Elements.AutoBounty then UI.Elements.AutoBounty.Set(nextValue) end
         Set("AutoBounty", nextValue)
         Island.Refresh()
     end)
-    islandButton("Open menu", 0.5, false, function()
+    local openMenuButton = islandButton(tr("Open menu"), 0.5, false, function()
         Window.SetVisible(true)
     end)
 
@@ -10260,13 +10645,15 @@ do
         toastToken += 1
         local token = toastToken
         toasting = true
-        setProp(status, "Text", tostring(text))
-        local width = math.clamp(#tostring(text) * 7 + 140, W0, 420)
+        local displayMsg = trStatus(text)
+        setProp(status, "Text", displayMsg)
+        local charCount = utf8.len(displayMsg) or #displayMsg
+        local width = math.clamp(charCount * 7 + 140, W0, 420)
         setPillWidth(width)
         task.delay(duration or 2.4, function()
             if toastToken ~= token then return end
             toasting = false
-            setProp(status, "Text", S.Status)
+            setProp(status, "Text", trStatus(S.Status))
             setPillWidth(W0)
         end)
     end
@@ -10285,27 +10672,28 @@ do
     function Island.Refresh()
         local color = STATE_COLORS[S.State] or STATE_COLORS.Idle
         setProp(dot, "BackgroundColor3", color)
-        if not toasting then setProp(status, "Text", S.Status) end
+        if not toasting then setProp(status, "Text", trStatus(S.Status)) end
         local earnedValue = tonumber(S.Earned) or 0
         setProp(earned, "Text", (earnedValue >= 0 and "+" or "-") .. fmtCompact(math.abs(earnedValue)))
-        setProp(toggleButton, "Text", Get("AutoBounty") == true and "Stop Auto Bounty" or "Start Auto Bounty")
+        setProp(toggleButton, "Text", Get("AutoBounty") == true and tr("Stop Auto Bounty") or tr("Start Auto Bounty"))
+        setProp(openMenuButton, "Text", tr("Open menu"))
         if not expanded then return end
         if S.Target then
             local hp = S.TargetHP and (math.floor(S.TargetHP * 100) .. "%") or ""
             local dist = S.TargetDist and (math.floor(S.TargetDist) .. " studs") or ""
-            setProp(target, "Text", "Target  " .. tostring(S.Target) .. ((hp ~= "" or dist ~= "") and ("  ·  " .. hp .. (hp ~= "" and dist ~= "" and "  ·  " or "") .. dist) or ""))
+            setProp(target, "Text", tr("Target") .. "  " .. tostring(S.Target) .. ((hp ~= "" or dist ~= "") and ("  ·  " .. hp .. (hp ~= "" and dist ~= "" and "  ·  " or "") .. dist) or ""))
             setProp(target, "TextColor3", Theme.Text)
             setProp(hpFill, "Size", UDim2.fromScale(math.clamp(S.TargetHP or 0, 0, 1), 1))
         else
-            setProp(target, "Text", "No target")
+            setProp(target, "Text", tr("No target"))
             setProp(target, "TextColor3", Theme.SubText)
             setProp(hpFill, "Size", UDim2.fromScale(0, 1))
         end
         local accent = toHex(Theme.AccentLight)
-        setProp(line1, "Text", string.format('Bounty <font color="%s">%s</font>   ·   All servers <font color="%s">%s</font>',
-            accent, S.Bounty and fmtNum(S.Bounty) or "-", accent, fmtCompact(S.TotalEarned)))
-        setProp(line2, "Text", string.format('Per hour <font color="%s">%s</font>   ·   Kills <font color="%s">%s</font>   ·   %s',
-            accent, fmtCompact(S.PerHour or 0), accent, fmtNum(S.KillCount or 0), fmtTime(S.RuntimeValue or 0)))
+        setProp(line1, "Text", string.format('%s <font color="%s">%s</font>   ·   %s <font color="%s">%s</font>',
+            "Bounty", accent, S.Bounty and fmtNum(S.Bounty) or "-", tr("All servers"), accent, fmtCompact(S.TotalEarned)))
+        setProp(line2, "Text", string.format('%s <font color="%s">%s</font>   ·   %s <font color="%s">%s</font>   ·   %s',
+            tr("Per hour"), accent, fmtCompact(S.PerHour or 0), tr("Kills"), accent, fmtNum(S.KillCount or 0), fmtTime(S.RuntimeValue or 0)))
     end
 
     Island.Holder = holder
@@ -10319,6 +10707,11 @@ local islandAuto = Get("UI_IslandAuto") ~= false
 local SystemTab = Window:AddTab({ Name = "System", Desc = "Interface, config, webhook and credits", Icon = "settings" })
 do
     local section = SystemTab:AddSection({ Name = "Interface & Theme", Desc = "Look and behaviour of the menu", Icon = "sliders-horizontal" })
+    Dropdown(section, "Language", "Language", { "English", "Tiếng Việt" }, "Switch between English and Vietnamese", function(value)
+        return normalizeLang(value)
+    end, function(selected)
+        if UI.SetLanguage then UI.SetLanguage(selected, true) end
+    end)
     Dropdown(section, "Theme", "Theme", { "Violet", "Ember", "Ocean" }, "Applies after re-executing the script", function(value)
         value = tostring(value or "")
         return Library.Themes[value] and value or "Violet"
@@ -10380,13 +10773,13 @@ function UI._refresh()
     end
 
     if Live.StateText then
-        setProp(Live.StateText, "Text", string.upper(S.State))
+        setProp(Live.StateText, "Text", trState(S.State))
         setProp(Live.StateText, "TextColor3", color)
         setProp(Live.StateDot, "BackgroundColor3", color)
-        setProp(Live.Status, "Text", S.Status)
+        setProp(Live.Status, "Text", trStatus(S.Status))
         setProp(Live.Runtime, "Text", fmtTime(runtime))
         if S.Target then
-            setProp(Live.Target, "Text", "Target  " .. tostring(S.Target))
+            setProp(Live.Target, "Text", tr("Target") .. "  " .. tostring(S.Target))
             setProp(Live.Target, "TextColor3", Theme.Text)
             local info = {}
             if S.TargetHP then info[#info + 1] = math.floor(S.TargetHP * 100) .. "%" end
@@ -10394,7 +10787,7 @@ function UI._refresh()
             setProp(Live.TargetInfo, "Text", table.concat(info, "  ·  "))
             setProp(Live.HPFill, "Size", UDim2.fromScale(math.clamp(S.TargetHP or 0, 0, 1), 1))
         else
-            setProp(Live.Target, "Text", "No target")
+            setProp(Live.Target, "Text", tr("No target"))
             setProp(Live.Target, "TextColor3", Theme.SubText)
             setProp(Live.TargetInfo, "Text", "")
             setProp(Live.HPFill, "Size", UDim2.fromScale(0, 1))
@@ -10410,21 +10803,21 @@ function UI._refresh()
         local stay, limit = tonumber(S.Stay), tonumber(S.StayLimit)
         if stay and limit and limit > 0 then
             setProp(Live.StayTrack, "Visible", true)
-            setProp(Live.StayText, "Text", "Server stay  " .. fmtTime(stay) .. "  /  " .. fmtTime(limit))
+            setProp(Live.StayText, "Text", tr("Server stay") .. "  " .. fmtTime(stay) .. "  /  " .. fmtTime(limit))
             setProp(Live.StayFill, "Size", UDim2.fromScale(math.clamp(stay / limit, 0, 1), 1))
         else
             setProp(Live.StayTrack, "Visible", false)
-            setProp(Live.StayText, "Text", "Server stay  " .. (stay and fmtTime(stay) or "-"))
+            setProp(Live.StayText, "Text", tr("Server stay") .. "  " .. (stay and fmtTime(stay) or "-"))
         end
 
         local recent = type(S.RecentKills) == "table" and S.RecentKills or {}
         local parts = {}
         for index = 1, math.min(#recent, 5) do
             local kill = recent[index]
-            parts[#parts + 1] = string.format('%s <font color="%s">+%s</font>', escapeRich(kill.Name or "Unknown"),
+            parts[#parts + 1] = string.format('%s <font color="%s">+%s</font>', escapeRich(kill.Name or tr("Unknown")),
                 toHex(Theme.AccentLight), fmtCompact(tonumber(kill.Reward) or 0) .. (kill.Kind == "Honor" and " H" or ""))
         end
-        setProp(Live.Recent, "Text", "Recent kills: " .. (#parts > 0 and table.concat(parts, "  ·  ") or "-"))
+        setProp(Live.Recent, "Text", tr("Recent kills: ") .. (#parts > 0 and table.concat(parts, "  ·  ") or "-"))
     end
     Island.Refresh()
 end
@@ -10433,7 +10826,7 @@ end
 -- PUBLIC API
 ----------------------------------------------------------------------
 function UI.Notify(text, duration)
-    text = tostring(text)
+    text = trStatus(text)
     pcall(Window.Notify, { Title = "SylPhin", Content = text, Duration = duration or 3 })
     if islandAuto then Island.Flash(text, duration) end
 end
@@ -10461,10 +10854,11 @@ function UI.SetStats(stats)
     UI._refresh()
 end
 
-local lastRosterText
+local lastRosterText, lastRosterData
 function UI.SetPlayers(roster)
     if not PlayersView.List then return end
     roster = type(roster) == "table" and roster or {}
+    lastRosterData = roster
     local lines = {}
     local colors = {
         ATTACKING = toHex(Theme.Accent), ELIGIBLE = "#6EE7A0", ["IN RAID"] = "#FCD34D",
@@ -10473,18 +10867,55 @@ function UI.SetPlayers(roster)
     for _, entry in ipairs(roster) do
         local reason = entry.IsTarget and "ATTACKING" or tostring(entry.Reason or (entry.Eligible and "ELIGIBLE" or "SKIPPED"))
         local color = colors[reason] or toHex(Theme.Muted)
+        local reasonText = trReason(reason)
         local name = escapeRich(entry.DisplayName or entry.Name or "?")
         local user = entry.Name and entry.DisplayName and entry.Name ~= entry.DisplayName and (' <font color="' .. toHex(Theme.Muted) .. '">@' .. escapeRich(entry.Name) .. "</font>") or ""
-        lines[#lines + 1] = string.format('<font color="%s">●</font>  %s%s  <font color="%s"><b>%s</b></font>', color, name, user, color, escapeRich(reason))
+        lines[#lines + 1] = string.format('<font color="%s">●</font>  %s%s  <font color="%s"><b>%s</b></font>', color, name, user, color, escapeRich(reasonText))
     end
-    local text = #lines > 0 and table.concat(lines, "\n") or "No other players"
-    if text ~= lastRosterText then
+    local text = #lines > 0 and table.concat(lines, "\n") or tr("No other players")
+    local countText = tostring(#roster) .. " " .. (isVi() and "NGƯỜI CHƠI" or "PLAYERS")
+    if text ~= lastRosterText or PlayersView.Count.Text ~= countText then
         lastRosterText = text
         PlayersView.List.Text = text
-        PlayersView.Count.Text = tostring(#roster) .. " PLAYERS"
+        PlayersView.Count.Text = countText
     end
 end
-function UI.RefreshPlayers() end
+function UI.RefreshPlayers()
+    lastRosterText = nil
+    if lastRosterData then
+        UI.SetPlayers(lastRosterData)
+    elseif PlayersView.List then
+        PlayersView.Count.Text = isVi() and "0 NGƯỜI CHƠI" or "0 PLAYERS"
+        PlayersView.List.Text = tr("Waiting for players...")
+    end
+end
+
+function UI.SetLanguage(language, showToast)
+    local normalized = normalizeLang(language)
+    local changed = currentLang ~= normalized or Window.Language ~= normalized
+    currentLang = normalized
+    if Window.Language ~= normalized then
+        pcall(Window.SetLanguage, normalized)
+    end
+    local langDropdown = UI.Elements.Language
+    if langDropdown and langDropdown.Get and langDropdown.Get() ~= normalized then
+        pcall(langDropdown.Set, normalized)
+    end
+    if Live.TileCaptions then
+        local map = TILE_HEADERS[normalized] or TILE_HEADERS.English
+        for key, label in pairs(Live.TileCaptions) do
+            setProp(label, "Text", map[key] or string.upper(key))
+        end
+    end
+    if UI.Elements.SkillComboList and UI.Elements.SkillComboList.Refresh then
+        pcall(UI.Elements.SkillComboList.Refresh)
+    end
+    UI.RefreshPlayers()
+    UI._refresh()
+    if showToast and changed and not building then
+        UI.Notify(normalized == "Tiếng Việt" and "Đã chuyển ngôn ngữ sang Tiếng Việt" or "Switched language to English", 2)
+    end
+end
 
 function UI.SetOpen(open) pcall(Window.SetVisible, open ~= false) end
 function UI.SetLocked(flag, locked) local e = UI.Elements[flag]; if e and e.SetLocked then e.SetLocked(locked) end end
@@ -10515,6 +10946,7 @@ if startMinimized then
 else
     Window.SetOrbVisible(orbWanted)
 end
+UI.SetLanguage(currentLang, false)
 UI._refresh()
 
 return UI
