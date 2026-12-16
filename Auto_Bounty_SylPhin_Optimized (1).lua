@@ -1329,6 +1329,7 @@ local Aim = {
     Part = nil,
     Position = nil,
     LeadScale = 1,
+    CastWeaponTip = nil,
     EdgeUntil = 0,
     MouseHookInstalled = false,
     GameHookReady = false,
@@ -2370,8 +2371,8 @@ local RJR = {
     SnapDist = 115,
     PredictLead = 0.21,
     TweenSpeed = 325,
-    OffsetRadius = 7.5,
-    OffsetRefresh = 0.16,
+    OffsetRadius = 15.5,
+    OffsetRefresh = 0.12,
     TweenRefreshDist = 3,
     VEscapeActive = false,
     PortalTPActive = false,
@@ -2817,7 +2818,7 @@ do
             local dz = lookPos.Z - nextPos.Z
             local flat = math.sqrt(dx * dx + dz * dz)
             if flat >= 0.25 then
-                local clampedY = math.clamp(dy, -flat * 0.85, flat * 0.85)
+                local clampedY = math.clamp(dy, -flat * 1.35, flat * 1.35)
                 nextCF = CFrame.lookAt(nextPos, Vector3.new(nextPos.X + dx, nextPos.Y + clampedY, nextPos.Z + dz))
             else
                 local lv = tRoot.CFrame.LookVector
@@ -2898,58 +2899,79 @@ do
         NoclipStart()
     end
 
-    local CombatVerticalY = 4.5
+    local CombatVerticalY = 16
     local LastCombatHP = nil
+    local EvadeSpikeUntil = 0
 
-    local function ComputeCombatStandPos(targetRoot, targetVel)
+    local function ComputeCombatStandPos(targetRoot)
         local now = tick()
         local myHum = GetHumanoid(LocalPlayer)
         local tookHit = false
         if myHum then
-            if LastCombatHP and myHum.Health < LastCombatHP - 25 then
+            if LastCombatHP and myHum.Health < LastCombatHP - 12 then
                 tookHit = true
+                EvadeSpikeUntil = now + 0.42
             end
             LastCombatHP = myHum.Health
         end
 
-        if tookHit or now >= NextOffsetRefresh then
-            OffsetAngle = OffsetAngle + Random:NextNumber(1.3, 2.5)
-            -- Luôn đứng ngang hoặc cao hơn địch một chút (+2.2 -> +7.0), KHÔNG BAO GIỜ chui âm dưới đất (-7) làm đạn/chiêu kẹt sàn
-            CombatVerticalY = (CombatVerticalY > 4.5) and Random:NextNumber(2.2, 4.0) or Random:NextNumber(4.8, 7.2)
+        if tookHit then
+            -- Vừa mất máu: đảo góc 150-210 độ ra thẳng sau lưng đối diện + bật vọt lên cao để cắt đứt chuỗi M1/combo của địch
+            OffsetAngle = OffsetAngle + Random:NextNumber(2.6, 3.6)
+            CombatVerticalY = Random:NextNumber(22, 27)
+            NextOffsetRefresh = now + RJR.OffsetRefresh
+        elseif now >= NextOffsetRefresh then
+            OffsetAngle = OffsetAngle + Random:NextNumber(1.35, 2.45)
+            CombatVerticalY = (CombatVerticalY > 17.5) and Random:NextNumber(14.5, 17.0) or Random:NextNumber(18.0, 21.5)
             NextOffsetRefresh = now + RJR.OffsetRefresh
         end
 
+        local dirX = math.cos(OffsetAngle)
+        local dirZ = math.sin(OffsetAngle)
+
+        -- Luôn khóa vị trí đứng ở NỬA SAU LƯNG / HÔNG MÙ của địch (tuyệt đối không đứng trước mặt hướng LookVector của địch)
+        local lv = targetRoot.CFrame.LookVector
+        local lookFlatLen = math.sqrt(lv.X * lv.X + lv.Z * lv.Z)
+        if lookFlatLen > 0.1 then
+            local lx, lz = lv.X / lookFlatLen, lv.Z / lookFlatLen
+            local frontDot = dirX * lx + dirZ * lz
+            if frontDot > 0.15 then
+                -- Phản chiếu vector sang phía sau lưng địch để địch xoay camera tới đâu mình trượt ra sau lưng tới đó
+                dirX = dirX - (2 * frontDot + 0.25) * lx
+                dirZ = dirZ - (2 * frontDot + 0.25) * lz
+                local norm = math.sqrt(dirX * dirX + dirZ * dirZ)
+                if norm > 0.05 then
+                    dirX, dirZ = dirX / norm, dirZ / norm
+                end
+            end
+        end
+
         local basePos = targetRoot.Position
-        local casting = SkillHolding or ((now - LastSkillCastTime) < 0.35)
-        if casting then
-            -- Khi nạp/xả chiêu: chặn đầu hướng chạy của địch (2.2 studs) để địch dash né là tự lao thẳng vào tâm hitbox, hoặc bám sát sau lưng (2.6 studs) nếu địch đứng yên
-            local flatVel = targetVel and Vector3.new(targetVel.X, 0, targetVel.Z) or Vector3.zero
-            local flatSpd = flatVel.Magnitude
-            if flatSpd > 10 then
-                local moveDir = flatVel / flatSpd
-                return basePos + moveDir * 2.2 + Vector3.new(0, 1.2, 0)
-            end
-            local lv = targetRoot.CFrame.LookVector
-            local flatLook = Vector3.new(lv.X, 0, lv.Z)
-            if flatLook.Magnitude > 0.1 then
-                return basePos - (flatLook.Unit * 2.6) + Vector3.new(0, 1.4, 0)
-            end
-            return basePos + Vector3.new(math.cos(OffsetAngle) * 2.4, 1.4, math.sin(OffsetAngle) * 2.4)
+        local closeDive = SkillHolding and (Aim.CastWeaponTip == "Melee" or Aim.CastWeaponTip == "Sword")
+
+        -- Đang bật thoát chuỗi đòn khi vừa trúng hit (ưu tiên sống sót trừ khi đang giữ chiêu cận chiến)
+        if now < EvadeSpikeUntil and not closeDive then
+            return basePos + Vector3.new(dirX * 21.5, math.max(CombatVerticalY, 22.5), dirZ * 21.5)
+        end
+
+        -- Chỉ hạ độ cao chớp nhoáng ra sau lưng (Radius 9.0, Y +7.5 — ngoài tầm M1 thường, không bao giờ đứng trước mặt) đúng lúc nhấn Melee/Sword, nhả phím là vọt ngay lên Y +15..21
+        if closeDive then
+            return basePos + Vector3.new(dirX * 9.0, 7.5, dirZ * 9.0)
         end
 
         local radius = RJR.OffsetRadius
-        return basePos + Vector3.new(math.cos(OffsetAngle) * radius, CombatVerticalY, math.sin(OffsetAngle) * radius)
+        return basePos + Vector3.new(dirX * radius, CombatVerticalY, dirZ * radius)
     end
 
     local FXDodge = {
         Until = 0,
         CooldownUntil = 0,
         Goal = nil,
-        Range = 210,
-        Duration = 0.42,
-        Cooldown = 0.75,
-        SideDist = 85,
-        UpDist = 70
+        Range = 220,
+        Duration = 0.44,
+        Cooldown = 0.45,
+        SideDist = 92,
+        UpDist = 78
     }
 
     do
@@ -3278,25 +3300,30 @@ do
             return
         end
 
-        local standPos = ComputeCombatStandPos(targetRoot, targetVel)
+        local standPos = ComputeCombatStandPos(targetRoot)
         local dx = predictedPos.X - standPos.X
         local dy = predictedPos.Y - standPos.Y
         local dz = predictedPos.Z - standPos.Z
         local flat = math.sqrt(dx * dx + dz * dz)
         local goalCF
         if flat >= 0.25 then
-            local clampedY = math.clamp(dy, -flat * 0.85, flat * 0.85)
+            local clampedY = math.clamp(dy, -flat * 1.35, flat * 1.35)
             goalCF = CFrame.lookAt(standPos, Vector3.new(standPos.X + dx, standPos.Y + clampedY, standPos.Z + dz))
         else
             goalCF = CFrame.new(standPos)
         end
 
+        local now = tick()
         local baseSpd = RJR:Speed()
         local distToEnemy = (targetRoot.Position - myHRP.Position).Magnitude
-        local castingNow = SkillHolding or ((tick() - LastSkillCastTime) < 0.35)
-        local chaseSpd = (distToEnemy <= 85 and (castingNow or (targetVel and targetVel.Magnitude > 35)))
-            and math.min(baseSpd + 18, 348)
-            or baseSpd
+        local chaseSpd
+        if now < EvadeSpikeUntil then
+            chaseSpd = math.max(baseSpd + 28, 352)
+        elseif distToEnemy <= 90 and (SkillHolding or (targetVel and targetVel.Magnitude > 30)) then
+            chaseSpd = math.min(baseSpd + 20, 350)
+        else
+            chaseSpd = baseSpd
+        end
         MoveTo(goalCF, chaseSpd)
     end
 
@@ -5503,8 +5530,9 @@ do
         local myRoot = GetHRP(LocalPlayer)
         if not targetRoot or not targetRoot.Parent or not myRoot then return end
         local distance = (targetRoot.Position - myRoot.Position).Magnitude
-        if distance > 900 then return end
-        local targetPos = (targetRoot.CFrame * CFrame.new(0, 0, 3)).Position
+        -- Chỉ dùng Soru để thu hẹp khoảng cách từ xa (95..900 studs) và đáp ở trên cao sau lưng địch, không Soru xuống đất giữa lúc đang quần nhau
+        if distance < 95 or distance > 900 then return end
+        local targetPos = (targetRoot.CFrame * CFrame.new(0, 16, 12)).Position
         if SoruTo(targetPos) then
             SoruLastTime = tick()
         end
@@ -5626,7 +5654,7 @@ do
                 task.wait(0.4)
                 continue
             end
-            task.wait(0.1)
+            task.wait(0.04)
             local hum = GetHumanoid(LocalPlayer)
             local hrp = GetHRP(LocalPlayer)
             if not hum or hum.Health <= 0 then
@@ -6089,31 +6117,16 @@ do
         local hold = HoldTime(weaponTip, key)
         SkillCastToken += 1
         local token = SkillCastToken
-        -- Điều chỉnh hệ số đón đầu theo loại vũ khí: Melee/Sword lao cực nhanh cần bó sát tâm, Fruit/Gun bay đạn cần đón đầu xa hơn
+        -- Điều chỉnh hệ số đón đầu & chế độ bay theo loại vũ khí (Fruit/Gun đứng nguyên trên cao rỉa xuống, chỉ Melee/Sword mới nhấp chớp nhoáng sau lưng)
         Aim.LeadScale = (weaponTip == "Melee" or weaponTip == "Sword") and 0.82 or 1.08
+        Aim.CastWeaponTip = weaponTip
         LastSkillCastTime = tick()
         LockWeapon("skill", hold + 0.04)
-
-        -- Chờ tối đa 2 frame (~0.025s) để RJR.Mover ép sát vào sau lưng/đầu hướng chạy & xoay mặt thẳng vào địch trước khi bấm chiêu cận chiến
-        if weaponTip == "Melee" or weaponTip == "Sword" then
-            local myRoot = GetHRP(LocalPlayer)
-            if myRoot and (root.Position - myRoot.Position).Magnitude > 14 then
-                UpdatePredictedSkillAim(root)
-                RunService.Heartbeat:Wait()
-                if root.Parent then
-                    UpdatePredictedSkillAim(root)
-                    RunService.Heartbeat:Wait()
-                end
-            end
-        end
-        if not root.Parent then
-            Aim.LeadScale = 1
-            return false
-        end
 
         UpdatePredictedSkillAim(root)
         InstallAimHooks(tool)
         local ok = SendSkillKey(key, hold, root)
+        Aim.CastWeaponTip = nil
         Aim.LeadScale = 1
         task.delay(0.25, function()
             if SkillCastToken == token and not CurrentTargetRoot then
