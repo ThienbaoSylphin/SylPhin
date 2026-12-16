@@ -110,6 +110,8 @@ local BuiltinWords = {
 	sections = "mục",
 	features = "tính năng",
 	["Search features..."] = "Tìm tính năng...",
+	["No matching features"] = "Không tìm thấy tính năng phù hợp",
+	["Nothing here yet"] = "Chưa có tính năng nào",
 }
 
 ------------------------------------------------------------------------------
@@ -726,13 +728,14 @@ local function Rebalance(S, page)
 	local leftHeight, rightHeight = 0, 0
 	for index, section in ipairs(page.Sections) do
 		local card = section.Card
+		local estimate = section.Collapsed and (section.HeaderHeight or 36) + 24 or section.Est
 		local target = page.Left
 		if not single and card.Visible then
 			if leftHeight <= rightHeight then
-				leftHeight += section.Est + 10
+				leftHeight += estimate + 10
 			else
 				target = page.Right
-				rightHeight += section.Est + 10
+				rightHeight += estimate + 10
 			end
 		end
 		card.LayoutOrder = index
@@ -840,6 +843,38 @@ local function FinishRow(win, S, section, row, ctrl, o, estimate)
 end
 
 ------------------------------------------------------------------------------
+-- Click ripple (only on click, removed after 0.5s, skipped in Lite mode)
+------------------------------------------------------------------------------
+local function Ripple(parent, input, scale, padX, padY)
+	if Runtime.Lite or not input then
+		return
+	end
+	local ok, position = pcall(function()
+		return input.Position
+	end)
+	if not ok or (typeof(position) ~= "Vector3" and typeof(position) ~= "Vector2") then
+		return
+	end
+	scale = (scale and scale > 0) and scale or 1
+	local origin, size = parent.AbsolutePosition, parent.AbsoluteSize
+	local diameter = math.max(size.X, size.Y) / scale * 2.2
+	local circle = Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = Theme.AccentLight,
+		BackgroundTransparency = 0.82,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset((position.X - origin.X) / scale - (padX or 0), (position.Y - origin.Y) / scale - (padY or 0)),
+		Size = UDim2.fromOffset(0, 0),
+		ZIndex = 2,
+	}, parent)
+	Corner(circle, 0.5, true)
+	Tween(circle, { Size = UDim2.fromOffset(diameter, diameter), BackgroundTransparency = 1 }, 0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, "ripple")
+	task.delay(0.5, function()
+		circle:Destroy()
+	end)
+end
+
+------------------------------------------------------------------------------
 -- Elements
 ------------------------------------------------------------------------------
 local Elements = {}
@@ -849,7 +884,9 @@ function Elements.Toggle(win, S, section, o)
 	local ctrl = { Type = "Toggle", Name = o.Name, Flag = o.Flag, Default = o.Default == true, Value = false }
 	local row = NewRow(true)
 	local _, _ = RowTexts(win, row, o, 54, true)
-	Padding(row, 6, 0, 6, 0)
+	Padding(row, 6, 8, 6, 8)
+	Corner(row, 8)
+	row.BackgroundColor3 = Theme.AccentSoft
 
 	local switch = Create("Frame", {
 		Name = "Switch",
@@ -874,13 +911,14 @@ function Elements.Toggle(win, S, section, o)
 		AutoButtonColor = false,
 		BackgroundTransparency = 1,
 		Text = "",
-		Position = UDim2.fromOffset(0, -6),
-		Size = UDim2.new(1, 0, 1, 12),
+		Position = UDim2.fromOffset(-8, -6),
+		Size = UDim2.new(1, 16, 1, 12),
 	}, row)
 
 	local function render(instant)
 		local on = ctrl.Value
 		local duration = instant and 0 or 0.18
+		Tween(row, { BackgroundColor3 = Theme.AccentSoft, BackgroundTransparency = on and 0.55 or 1 }, duration, nil, nil, "row")
 		Tween(switch, { BackgroundColor3 = on and Theme.Accent or Theme.Off }, duration, nil, nil, "bg")
 		Tween(knob, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
@@ -892,9 +930,17 @@ function Elements.Toggle(win, S, section, o)
 	local function track()
 		if ctrl.Value ~= counted then
 			counted = ctrl.Value
-			S.ActiveCount = (S.ActiveCount or 0) + (counted and 1 or -1)
+			local delta = counted and 1 or -1
+			S.ActiveCount = (S.ActiveCount or 0) + delta
 			if S.UpdateActive then
 				S.UpdateActive()
+			end
+			local tab = section.Parent
+			if type(tab) == "table" then
+				tab.ActiveCount = (tab.ActiveCount or 0) + delta
+				if S.UpdateTabBadge then
+					S.UpdateTabBadge(tab)
+				end
 			end
 		end
 	end
@@ -915,6 +961,16 @@ function Elements.Toggle(win, S, section, o)
 	S.Connect(hit.Activated, function()
 		ctrl.Set(not ctrl.Value)
 	end)
+	S.Connect(hit.MouseEnter, function()
+		if not ctrl.Value then
+			Tween(row, { BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.45 }, 0.15, nil, nil, "row")
+		end
+	end)
+	S.Connect(hit.MouseLeave, function()
+		if not ctrl.Value then
+			Tween(row, { BackgroundTransparency = 1 }, 0.15, nil, nil, "row")
+		end
+	end)
 
 	ctrl.Value = ctrl.Default
 	render(true)
@@ -931,8 +987,9 @@ function Elements.Button(win, S, section, o)
 	row.BackgroundTransparency = 0
 	row.BackgroundColor3 = Theme.Element
 	local title, _ = RowTexts(win, row, o, 22, true)
-	Corner(row, 7)
+	Corner(row, 8)
 	Padding(row, 8, 10, 8, 10)
+	row.ClipsDescendants = true
 
 	local chevron = DrawIcon(row, "chevron-right", 14, Theme.SubText)
 	chevron.AnchorPoint = Vector2.new(1, 0)
@@ -953,9 +1010,10 @@ function Elements.Button(win, S, section, o)
 	S.Connect(hit.MouseLeave, function()
 		Tween(row, { BackgroundColor3 = Theme.Element }, 0.15, nil, nil, "bg")
 	end)
-	S.Connect(hit.Activated, function()
+	S.Connect(hit.Activated, function(input)
 		row.BackgroundColor3 = Theme.AccentSoft
-		Tween(row, { BackgroundColor3 = Theme.Element }, 0.25, nil, nil, "bg")
+		Tween(row, { BackgroundColor3 = Theme.Element }, 0.3, nil, nil, "bg")
+		Ripple(row, input, S.Scale, 10, 8)
 		SafeCall(o.Callback)
 	end)
 
@@ -1011,7 +1069,7 @@ function Elements.Slider(win, S, section, o)
 
 	local row = NewRow(false)
 	local _, description = RowTexts(win, row, o, 66, false)
-	Padding(row, 5, 0, 5, 0)
+	Padding(row, 5, 8, 5, 8)
 	local valueLabel = TextLabel(row, {
 		Name = "Value",
 		Font = Fonts.Bold,
@@ -1049,6 +1107,27 @@ function Elements.Slider(win, S, section, o)
 	Corner(knob, 0.5, true)
 	Stroke(knob, Theme.Accent, 2)
 
+	-- value bubble, only visible while dragging
+	local bubble = Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 1),
+		BackgroundColor3 = Theme.Accent,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, -9),
+		Size = UDim2.fromOffset(0, 20),
+		AutomaticSize = AUTO_X,
+		Visible = false,
+		ZIndex = 3,
+	}, track)
+	Corner(bubble, 6)
+	Padding(bubble, 0, 7, 0, 7)
+	local bubbleText = TextLabel(bubble, {
+		Font = Fonts.Bold,
+		TextSize = 11,
+		TextColor3 = Color3.new(1, 1, 1),
+		Size = UDim2.fromOffset(0, 20),
+		AutomaticSize = AUTO_X,
+		ZIndex = 3,
+	})
 	local hit = Create("TextButton", {
 		Name = "Hit",
 		AutoButtonColor = false,
@@ -1066,6 +1145,8 @@ function Elements.Slider(win, S, section, o)
 		Tween(fill, { Size = UDim2.fromScale(alpha, 1) }, duration, nil, nil, "fill")
 		Tween(knob, { Position = UDim2.fromScale(alpha, 0.5) }, duration, nil, nil, "pos")
 		valueLabel.Text = format(ctrl.Value)
+		bubble.Position = UDim2.new(alpha, 0, 0, -9)
+		bubbleText.Text = format(ctrl.Value)
 	end
 
 	local function fromInput(input)
@@ -1087,8 +1168,10 @@ function Elements.Slider(win, S, section, o)
 			return
 		end
 		Tween(knob, { Size = UDim2.fromOffset(17, 17) }, 0.15, nil, nil, "size")
+		bubble.Visible = true
 		fromInput(input)
 		S.BeginDrag(input, fromInput, function()
+			bubble.Visible = false
 			Tween(knob, { Size = UDim2.fromOffset(14, 14) }, 0.15, nil, nil, "size")
 		end)
 	end)
@@ -1136,7 +1219,7 @@ function Elements.Dropdown(win, S, section, o)
 	local row = NewRow(false)
 	row.ClipsDescendants = true
 	local _, description = RowTexts(win, row, o, 0, false)
-	Padding(row, 5, 0, 5, 0)
+	Padding(row, 5, 8, 5, 8)
 
 	local boxY = description and 36 or 22
 	local box = Create("TextButton", {
@@ -1501,7 +1584,7 @@ function Elements.Input(win, S, section, o)
 	ctrl.Default = o.Default ~= nil and tostring(o.Default) or ""
 	local row = NewRow(false)
 	local _, description = RowTexts(win, row, o, 0, false)
-	Padding(row, 5, 0, 5, 0)
+	Padding(row, 5, 8, 5, 8)
 
 	local boxY = description and 36 or 22
 	local box = Create("TextBox", {
@@ -1565,7 +1648,7 @@ function Elements.Keybind(win, S, section, o)
 	ctrl.Default = ToKeyName(o.Default or o.Key)
 	local row = NewRow(true)
 	local _, _ = RowTexts(win, row, o, 96, true)
-	Padding(row, 6, 0, 6, 0)
+	Padding(row, 6, 8, 6, 8)
 
 	local keyButton = Create("TextButton", {
 		Name = "Key",
@@ -1618,7 +1701,7 @@ function Elements.Color(win, S, section, o)
 	local row = NewRow(false)
 	row.ClipsDescendants = true
 	local _, description = RowTexts(win, row, o, 50, false)
-	Padding(row, 6, 0, 6, 0)
+	Padding(row, 6, 8, 6, 8)
 
 	local swatch = Create("TextButton", {
 		Name = "Swatch",
@@ -1811,7 +1894,7 @@ function Elements.Label(win, S, section, o)
 		TextYAlignment = Enum.TextYAlignment.Top,
 		Text = tostring(text or ""),
 	})
-	Padding(row, 2, 0, 2, 0)
+	Padding(row, 2, 8, 2, 8)
 
 	local proxy = { Type = "Label", Label = label, Instance = label }
 	proxy.SetText = Bind(proxy, function(value)
@@ -1895,8 +1978,8 @@ local function CreateSection(win, S, page, holder, tab, o)
 		Visible = false,
 	})
 	Corner(card, 10)
-	Stroke(card, Theme.CardStroke, 1)
-	Padding(card, 12, 14, 14, 14)
+	local cardStroke = Stroke(card, Theme.CardStroke, 1)
+	Padding(card, 12, 8, 12, 8)
 	ListLayout(card, 0)
 
 	local headerHeight = hasDesc and 44 or 36
@@ -1906,6 +1989,7 @@ local function CreateSection(win, S, page, holder, tab, o)
 		Size = UDim2.new(1, 0, 0, headerHeight),
 		LayoutOrder = 1,
 	}, card)
+	Padding(header, 0, 8, 0, 8)
 
 	local chip = Create("Frame", {
 		BackgroundColor3 = Theme.AccentSoft,
@@ -1922,7 +2006,7 @@ local function CreateSection(win, S, page, holder, tab, o)
 		Font = Fonts.Bold,
 		TextSize = 13,
 		Position = UDim2.fromOffset(36, hasDesc and 0 or 4),
-		Size = UDim2.new(1, -36, 0, 17),
+		Size = UDim2.new(1, -64, 0, 17),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
 	RegisterText(win, titleLabel, name, "upper")
@@ -1932,18 +2016,38 @@ local function CreateSection(win, S, page, holder, tab, o)
 			TextSize = 11,
 			TextColor3 = Theme.SubText,
 			Position = UDim2.fromOffset(36, 18),
-			Size = UDim2.new(1, -36, 0, 14),
+			Size = UDim2.new(1, -64, 0, 14),
 			TextTruncate = Enum.TextTruncate.AtEnd,
 		})
 		RegisterText(win, descLabel, descText)
 	end
-	Create("Frame", {
+	local divider = Create("Frame", {
 		Name = "Divider",
 		AnchorPoint = Vector2.new(0, 1),
-		BackgroundColor3 = Theme.Divider,
+		BackgroundColor3 = Color3.new(1, 1, 1),
 		BorderSizePixel = 0,
 		Position = UDim2.new(0, 0, 1, 0),
 		Size = UDim2.new(1, 0, 0, 1),
+	}, header)
+	-- static accent fade on the divider (no runtime cost)
+	Create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Theme.Accent),
+			ColorSequenceKeypoint.new(0.35, Theme.Divider),
+			ColorSequenceKeypoint.new(1, Theme.Divider),
+		}),
+	}, divider)
+
+	-- collapse chevron (click the header to fold the card)
+	local chevron = DrawIcon(header, "chevron-down", 14, Theme.Muted)
+	chevron.AnchorPoint = Vector2.new(1, 0)
+	chevron.Position = UDim2.new(1, 0, 0, 6)
+	local headerHit = Create("TextButton", {
+		Name = "Hit",
+		AutoButtonColor = false,
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.fromScale(1, 1),
 	}, header)
 
 	local container = Create("Frame", {
@@ -1960,7 +2064,27 @@ local function CreateSection(win, S, page, holder, tab, o)
 	section.Frame = card
 	section.Container = container
 	section.TitleLabel = titleLabel
+	section.HeaderHeight = headerHeight
 	section.Est = headerHeight + 36
+	section.Collapsed = false
+
+	local function setCollapsed(state)
+		section.Collapsed = state == true
+		container.Visible = not section.Collapsed
+		divider.Visible = not section.Collapsed
+		Tween(chevron, { Rotation = section.Collapsed and -90 or 0 }, 0.18, nil, nil, "rot")
+		MarkDirty(S, page)
+	end
+	section.SetCollapsed = Bind(section, setCollapsed)
+	S.Connect(headerHit.Activated, function()
+		setCollapsed(not section.Collapsed)
+	end)
+	S.Connect(card.MouseEnter, function()
+		Tween(cardStroke, { Color = Theme.Stroke }, 0.15, nil, nil, "hover")
+	end)
+	S.Connect(card.MouseLeave, function()
+		Tween(cardStroke, { Color = Theme.CardStroke }, 0.15, nil, nil, "hover")
+	end)
 
 	table.insert(page.Sections, section)
 	card.LayoutOrder = #page.Sections
@@ -2119,9 +2243,35 @@ function SylPhinUI.CreateWindow(first, second)
 		Size = UDim2.fromOffset(S.BaseSize.X, S.BaseSize.Y),
 	}, gui)
 	Corner(main, 14)
-	Stroke(main, Theme.Stroke, 1)
+	-- gradient border: accent glints in the top-left corner (static, zero runtime cost)
+	local mainStroke = Stroke(main, Color3.new(1, 1, 1), 1)
+	Create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Theme.Accent),
+			ColorSequenceKeypoint.new(0.38, Theme.Stroke),
+			ColorSequenceKeypoint.new(1, Theme.Stroke),
+		}),
+		Rotation = 30,
+	}, mainStroke)
 	local uiScale = Create("UIScale", { Scale = 1 }, main)
 	win.Main = main
+
+	-- soft accent glow behind the top of the window (one static gradient frame)
+	local glow = Create("Frame", {
+		Name = "Glow",
+		BackgroundColor3 = Theme.Accent,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 150),
+	}, main)
+	Corner(glow, 14)
+	Create("UIGradient", {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.84),
+			NumberSequenceKeypoint.new(0.55, 0.96),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		Rotation = 70,
+	}, glow)
 
 	--------------------------------------------------------------------------
 	-- Sidebar: brand, tabs, footer
@@ -2214,9 +2364,28 @@ function SylPhinUI.CreateWindow(first, second)
 		TextSize = 12,
 		Text = titleText .. "  ·  " .. versionText,
 		Position = UDim2.fromOffset(28, 11),
-		Size = UDim2.new(1, -36, 0, 18),
+		Size = UDim2.new(1, -86, 0, 18),
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
+	-- shortcut hint chip (PC only)
+	local keyName = typeof(S.ToggleKey) == "EnumItem" and S.ToggleKey.Name or tostring(S.ToggleKey)
+	keyName = keyName:gsub("Right", "R"):gsub("Left", "L"):gsub("Control", "Ctrl")
+	local keyChip = TextLabel(footer, {
+		Text = keyName,
+		Font = Fonts.Bold,
+		TextSize = 9,
+		TextColor3 = Theme.SubText,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		BackgroundColor3 = Theme.Element,
+		BackgroundTransparency = 0,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -10, 0, 11),
+		Size = UDim2.fromOffset(0, 18),
+		AutomaticSize = AUTO_X,
+	})
+	Corner(keyChip, 5)
+	Stroke(keyChip, Theme.Divider, 1)
+	Padding(keyChip, 0, 6, 0, 6)
 	local footerSub = TextLabel(footer, {
 		Font = Fonts.Regular,
 		TextSize = 11,
@@ -2463,6 +2632,26 @@ function SylPhinUI.CreateWindow(first, second)
 		Size = UDim2.new(1, -8, 1, -70),
 	}, panel)
 
+	-- empty / no-result state
+	local emptyState = Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0.5, 0, 0.5, 30),
+		Size = UDim2.fromOffset(280, 70),
+		Visible = false,
+	}, panel)
+	local emptyIcon = DrawIcon(emptyState, "search", 24, Theme.Muted)
+	emptyIcon.AnchorPoint = Vector2.new(0.5, 0)
+	emptyIcon.Position = UDim2.fromScale(0.5, 0)
+	local emptyText = TextLabel(emptyState, {
+		Font = Fonts.Medium,
+		TextSize = 12,
+		TextColor3 = Theme.Muted,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Position = UDim2.fromOffset(0, 34),
+		Size = UDim2.new(1, 0, 0, 18),
+	})
+
 	win.Navigation = { Frame = sidebar, TabList = tabList, Tabs = win.Tabs }
 	win.Content = panel
 
@@ -2639,7 +2828,7 @@ function SylPhinUI.CreateWindow(first, second)
 			return
 		end
 		panelTitle.Text = Translate(win, EntryDisplayName(tab, tab.Current), "upper")
-		local sections, features = 0, 0
+		local sections, features, visibleCards = 0, 0, 0
 		local page = S.CurrentPage
 		if page then
 			for _, section in ipairs(page.Sections) do
@@ -2647,8 +2836,13 @@ function SylPhinUI.CreateWindow(first, second)
 					sections += 1
 					features += section.Count
 				end
+				if section.Card.Visible then
+					visibleCards += 1
+				end
 			end
 		end
+		emptyState.Visible = visibleCards == 0
+		emptyText.Text = Translate(win, searchBox.Text ~= "" and "No matching features" or "Nothing here yet")
 		panelSub.Text = Utf8Upper(string.format(
 			"%d %s  •  %d %s",
 			sections,
@@ -2716,6 +2910,16 @@ function SylPhinUI.CreateWindow(first, second)
 		Tween(tab.Label, { TextColor3 = selected and Theme.Text or Theme.SubText }, 0.2, nil, nil, "text")
 		Tween(tab.Dot, { BackgroundTransparency = selected and 0 or 1 }, 0.2, nil, nil, "dot")
 		tab.PaintIcon(selected and Theme.AccentLight or Theme.SubText)
+	end
+
+	S.UpdateTabBadge = function(tab)
+		if not tab.CountBadge then
+			return
+		end
+		local count = tab.ActiveCount or 0
+		tab.CountBadge.Visible = count > 0
+		tab.CountLabel.Text = tostring(count)
+		tab.Dot.Visible = count <= 0
 	end
 
 	local function PaintEntry(entry, selected)
@@ -2946,6 +3150,28 @@ function SylPhinUI.CreateWindow(first, second)
 			Size = UDim2.fromOffset(6, 6),
 		}, button)
 		Corner(dot, 0.5, true)
+		-- active-toggle counter badge (replaces the dot when > 0)
+		local countBadge = Create("Frame", {
+			AnchorPoint = Vector2.new(1, 0.5),
+			BackgroundColor3 = Theme.AccentSoft,
+			BorderSizePixel = 0,
+			Position = UDim2.new(1, -10, 0.5, 0),
+			Size = UDim2.fromOffset(0, 18),
+			AutomaticSize = AUTO_X,
+			Visible = false,
+		}, button)
+		Corner(countBadge, 0.5, true)
+		Stroke(countBadge, Theme.Accent, 1, 0.45)
+		Padding(countBadge, 0, 6, 0, 6)
+		local countLabel = TextLabel(countBadge, {
+			Font = Fonts.Bold,
+			TextSize = 10,
+			TextColor3 = Theme.AccentLight,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Size = UDim2.fromOffset(0, 18),
+			AutomaticSize = AUTO_X,
+		})
+		tab.CountBadge, tab.CountLabel = countBadge, countLabel
 		button.Parent = tabList
 		tab.Button, tab.Stroke, tab.Label, tab.Dot, tab.PaintIcon = button, stroke, label, dot, paintIcon
 
@@ -2966,11 +3192,13 @@ function SylPhinUI.CreateWindow(first, second)
 			SelectTab(tab)
 		end)
 		Connect(button.MouseEnter, function()
+			Tween(icon, { Position = UDim2.new(0, 16, 0.5, 0) }, 0.15, nil, nil, "nudge")
 			if S.CurrentTab ~= tab then
 				Tween(button, { BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.4 }, 0.15, nil, nil, "bg")
 			end
 		end)
 		Connect(button.MouseLeave, function()
+			Tween(icon, { Position = UDim2.new(0, 14, 0.5, 0) }, 0.15, nil, nil, "nudge")
 			if S.CurrentTab ~= tab then
 				Tween(button, { BackgroundTransparency = 1 }, 0.15, nil, nil, "bg")
 			end
@@ -3062,6 +3290,7 @@ function SylPhinUI.CreateWindow(first, second)
 		end
 		floatingScale.Scale = mobile and 0.9 or 1
 		toastScale.Scale = mobile and 0.85 or 1
+		keyChip.Visible = not mobile
 		searchFrame.Size = UDim2.fromOffset(mobile and 170 or 220, 32)
 		local single = mobile or base.X < 640
 		if single ~= S.SingleColumn then
@@ -3333,6 +3562,15 @@ function SylPhinUI.CreateWindow(first, second)
 		}, slot)
 		Corner(card, 12)
 		Stroke(card, Theme.Stroke, 1)
+		local kind = string.lower(tostring(o.Type or o.Kind or ""))
+		local tone, toneIcon = Theme.AccentLight, "bell"
+		if kind == "success" then
+			tone, toneIcon = Color3.fromRGB(110, 231, 160), "check"
+		elseif kind == "error" or kind == "danger" then
+			tone, toneIcon = Color3.fromRGB(252, 129, 129), "x"
+		elseif kind == "warning" then
+			tone, toneIcon = Color3.fromRGB(252, 211, 77), "zap"
+		end
 		local chip = Create("Frame", {
 			BackgroundColor3 = Theme.AccentSoft,
 			BorderSizePixel = 0,
@@ -3340,9 +3578,23 @@ function SylPhinUI.CreateWindow(first, second)
 			Size = UDim2.fromOffset(26, 26),
 		}, card)
 		Corner(chip, 8)
-		local icon = DrawIcon(chip, o.Icon or "bell", 14, Theme.AccentLight)
+		local icon = DrawIcon(chip, o.Icon or toneIcon, 14, tone)
 		icon.AnchorPoint = Vector2.new(0.5, 0.5)
 		icon.Position = UDim2.fromScale(0.5, 0.5)
+		-- remaining-time bar: a single linear tween per toast (hidden in Lite mode)
+		local progress = Create("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			BackgroundColor3 = tone,
+			BackgroundTransparency = 0.3,
+			BorderSizePixel = 0,
+			Position = UDim2.new(0, 12, 1, -5),
+			Size = UDim2.new(1, -24, 0, 2),
+			Visible = not Runtime.Lite,
+		}, card)
+		Corner(progress, 1)
+		if not Runtime.Lite then
+			Tween(progress, { Size = UDim2.new(0, 0, 0, 2) }, duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, "progress")
+		end
 		TextLabel(card, {
 			Text = toastTitle,
 			Font = Fonts.Bold,
