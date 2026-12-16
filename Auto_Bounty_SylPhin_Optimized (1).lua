@@ -721,8 +721,8 @@ local Stay = {
     end
 }
 
--- Visual changes are queued and reversible; no collision, hitboxes or remotes are removed.
-do
+-- Skill VFX Killer + Camera Shake Blocker (No Map Touch: prevents StreamingEnabled lag on Portal/Gravity TP).
+;(function()
     local CAP_VALUES = {
         ["30 FPS"] = 30,
         ["45 FPS"] = 45,
@@ -742,15 +742,14 @@ do
     local Boost = {
         Enabled = false,
         Level = 0,
+        RunId = 0,
         Render3DDisabled = false,
         CapApplied = false,
         DecorationHidden = false,
+        EffectHooked = false,
+        ShakerHooked = false,
+        BudgetSec = 0.0012,
         Saved = setmetatable({}, { __mode = "k" }),
-        QObj = {},
-        QMode = {},
-        Head = 1,
-        Tail = 0,
-        Seen = setmetatable({}, { __mode = "k" }),
         Lighting = game:GetService("Lighting"),
         FlagName = "RemoteEventSingleInvocationSizeLimit",
     }
@@ -812,145 +811,457 @@ do
         end)
     end
 
-    function Boost:Classify(obj)
-        local characters = Workspace:FindFirstChild("Characters")
-        local enemies = Workspace:FindFirstChild("Enemies")
-        local worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
-        local cam = Workspace.CurrentCamera
-        local inCombat, inAccessory, inSafeOrLoc, inVfxFolder = false, false, false, false
-        local cursor = obj
-        while cursor and cursor ~= Workspace and cursor ~= self.Lighting do
-            local cName = cursor.Name
-            if cName == "ESP_Highlight" or cName == "ESP_Billboard" or cursor:IsA("GuiBase2d") then
-                return true, false, false, false, false
-            end
-            if cursor:IsA("Accessory") then
-                inAccessory = true
-            end
-            if cursor.Parent == worldOrigin then
-                if SAFE_ORIGIN_FOLDERS[cName] then
-                    inSafeOrLoc = true
-                elseif cName == "Effects" or cName == "Foam" then
-                    inVfxFolder = true
+    -- 1. Block camera shake at the source (CameraShaker + Humanoid.CameraOffset, 0% per-frame CPU)
+    local camOffsetConn, camCharConn
+    local function HookCameraShake()
+        if not Boost.ShakerHooked then
+            Boost.ShakerHooked = true
+            task.spawn(function()
+                local ok, shaker = pcall(function()
+                    local util = ReplicatedStorage:WaitForChild("Util", 10)
+                    local mod = util and util:WaitForChild("CameraShaker", 10)
+                    return mod and require(mod)
+                end)
+                if ok and type(shaker) == "table" then
+                    for _, fnName in ipairs({ "Shake", "ShakeOnce", "ShakeSustain", "StartShake" }) do
+                        local orig = shaker[fnName]
+                        if type(orig) == "function" then
+                            shaker[fnName] = function(selfObj, ...)
+                                if Boost.Enabled then return end
+                                return orig(selfObj, ...)
+                            end
+                        end
+                    end
                 end
-            end
-            if not inCombat then
-                if cursor == cam or cursor == characters or cursor == enemies
-                    or cursor:IsA("Tool")
-                    or (cursor:IsA("Model") and cursor:FindFirstChildOfClass("Humanoid")) then
-                    inCombat = true
-                end
-            end
-            cursor = cursor.Parent
+            end)
         end
-        return false, inCombat, inAccessory, inSafeOrLoc, inVfxFolder
+        local function BindCameraOffset(char)
+            if camOffsetConn then camOffsetConn:Disconnect(); camOffsetConn = nil end
+            if not char or not GravityState.ScriptAlive then return end
+            local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+            if not hum or not GravityState.ScriptAlive then return end
+            if Boost.Enabled and hum.CameraOffset ~= Vector3.zero then
+                pcall(function() hum.CameraOffset = Vector3.zero end)
+            end
+            camOffsetConn = hum:GetPropertyChangedSignal("CameraOffset"):Connect(function()
+                if Boost.Enabled and hum.CameraOffset ~= Vector3.zero then
+                    pcall(function() hum.CameraOffset = Vector3.zero end)
+                end
+            end)
+        end
+        if not camCharConn then
+            if LocalPlayer.Character then task.spawn(BindCameraOffset, LocalPlayer.Character) end
+            camCharConn = GravityState.Track(LocalPlayer.CharacterAdded:Connect(BindCameraOffset))
+        elseif LocalPlayer.Character then
+            task.spawn(BindCameraOffset, LocalPlayer.Character)
+        end
     end
 
-    function Boost:ApplyFastVFX(obj)
-        if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-            or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
-            if not obj.Parent or obj.Parent.Name ~= "ElectricFire" then
+    -- 2. Intercept Blox Fruits client Effect module before skill VFX parts/particles instantiate
+    local NOOP = function() end
+    local DUMMY_FX = {}
+    setmetatable(DUMMY_FX, {
+        __index = function() return NOOP end,
+        __newindex = NOOP,
+        __call = NOOP,
+    })
+
+    local function HookClientEffectModule()
+        if Boost.EffectHooked then return end
+        Boost.EffectHooked = true
+        task.spawn(function()
+            local effMod = ReplicatedStorage:FindFirstChild("Effect") or ReplicatedStorage:WaitForChild("Effect", 10)
+            if effMod and effMod:IsA("ModuleScript") then
+                local ok, mod = pcall(require, effMod)
+                if ok and type(mod) == "table" then
+                    for _, fnName in ipairs({ "new", "Play", "Create", "Run", "Start" }) do
+                        local orig = mod[fnName]
+                        if type(orig) == "function" then
+                            mod[fnName] = function(...)
+                                if Boost.Enabled then return DUMMY_FX end
+                                return orig(...)
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    local ZERO_NUM_SEQ = NumberSequence.new(0)
+    local FULL_TRANS_SEQ = NumberSequence.new(1)
+    local ZERO_RANGE = NumberRange.new(0)
+    local ZERO_VEC = Vector3.zero
+
+    local VFX_CLASSES = {
+        ParticleEmitter = true, Trail = true, Beam = true,
+        Fire = true, Smoke = true, Sparkles = true, Explosion = true,
+        PointLight = true, SpotLight = true, SurfaceLight = true, Highlight = true,
+    }
+    local PART_CLASSES = {
+        Part = true, MeshPart = true, UnionOperation = true,
+        WedgePart = true, CornerWedgePart = true, TrussPart = true,
+        SpawnLocation = true, Seat = true, VehicleSeat = true,
+        IntersectOperation = true, NegateOperation = true,
+    }
+    local FX_STRIP_CLASSES = {
+        Decal = true, Texture = true, SurfaceAppearance = true,
+    }
+    local FX_GUI_CLASSES = {
+        BillboardGui = true, SurfaceGui = true,
+    }
+    local CLOTHING_CLASSES = {
+        Shirt = true, Pants = true, ShirtGraphic = true,
+    }
+
+    local TRACKED_CLASSES = { SpecialMesh = true, Sound = true }
+    for k in pairs(VFX_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(PART_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(FX_STRIP_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(FX_GUI_CLASSES) do TRACKED_CLASSES[k] = true end
+    for k in pairs(CLOTHING_CLASSES) do TRACKED_CLASSES[k] = true end
+
+    local PROTECTED_GUI_NAMES = {
+        ESP_Billboard = true,
+        AxiomTag = true,
+    }
+
+    local LOCKED_PARTS = setmetatable({}, { __mode = "k" })
+    local LOCKED_POST = setmetatable({}, { __mode = "k" })
+    local LOCKED_GUIS = setmetatable({}, { __mode = "k" })
+
+    -- 3. Neutralize ParticleEmitter (including :Emit bursts), Beam, Trail, Light, Explosion, Highlight
+    local function DisableVFXInner(obj)
+        local cls = obj.ClassName
+        if cls == "ParticleEmitter" then
+            obj.Enabled = false
+            obj.Rate = 0
+            obj.Transparency = FULL_TRANS_SEQ
+            obj.Size = ZERO_NUM_SEQ
+            obj.Lifetime = ZERO_RANGE
+            obj.LightEmission = 0
+            obj:Clear()
+        elseif cls == "Trail" then
+            obj.Enabled = false
+            obj.Transparency = FULL_TRANS_SEQ
+            obj.Lifetime = 0
+            obj.LightEmission = 0
+        elseif cls == "Beam" then
+            obj.Enabled = false
+            obj.Transparency = FULL_TRANS_SEQ
+            obj.Width0 = 0
+            obj.Width1 = 0
+            obj.LightEmission = 0
+        elseif cls == "Explosion" then
+            obj.Visible = false
+            obj.BlastPressure = 0
+        elseif cls == "Highlight" then
+            if obj.Name ~= "ESP_Highlight" then
+                obj.Enabled = false
+            end
+        elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
+            obj.Enabled = false
+            obj.Brightness = 0
+            obj.Range = 0
+        else
+            obj.Enabled = false
+        end
+    end
+
+    local function DisableVFX(obj)
+        if obj.ClassName == "Highlight" and obj.Name == "ESP_Highlight" then return end
+        pcall(DisableVFXInner, obj)
+    end
+
+    local function HideSkillPart(obj)
+        if obj.Name == "FXDodge" or obj.Name == "RJRBountyTweenPart" then return end
+        if obj.CastShadow then obj.CastShadow = false end
+        if obj.Reflectance ~= 0 then obj.Reflectance = 0 end
+        if obj.Transparency < 1 then obj.Transparency = 1 end
+        if not LOCKED_PARTS[obj] then
+            LOCKED_PARTS[obj] = true
+            obj:GetPropertyChangedSignal("Transparency"):Connect(function()
+                if Boost.Enabled and obj.Parent and obj.Transparency < 1 then
+                    obj.Transparency = 1
+                end
+            end)
+        end
+    end
+
+    local function ZeroSpecialMesh(obj)
+        obj.Scale = ZERO_VEC
+    end
+
+    -- 4. Hide floating DamageCounter & skill BillboardGui/SurfaceGui popups (even when pooled & re-enabled)
+    local function DisableGuiFX(obj)
+        if PROTECTED_GUI_NAMES[obj.Name] then return end
+        if obj.Enabled then obj.Enabled = false end
+        if not LOCKED_GUIS[obj] then
+            LOCKED_GUIS[obj] = true
+            obj:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if Boost.Enabled and obj.Parent and obj.Enabled then
+                    obj.Enabled = false
+                end
+            end)
+        end
+    end
+
+    local function DisablePostEffect(obj)
+        -- Preserve Lighting.Blur so AutoKen's observation-haki fallback check stays accurate.
+        if obj.ClassName == "BlurEffect" and obj.Name == "Blur" then return end
+        Boost:Write(obj, "Enabled", false)
+        if not LOCKED_POST[obj] then
+            LOCKED_POST[obj] = true
+            obj:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if Boost.Enabled and obj.Parent and obj.Enabled then
+                    obj.Enabled = false
+                end
+            end)
+        end
+    end
+
+    local function StripSkillVisual(obj)
+        local cls = obj.ClassName
+        if cls == "Decal" or cls == "Texture" then
+            obj.Transparency = 1
+        elseif cls == "SurfaceAppearance" then
+            obj:Destroy()
+        end
+    end
+
+    local function ApplyEntityObject(obj)
+        local cls = obj.ClassName
+        if PART_CLASSES[cls] then
+            if obj.CastShadow then obj.CastShadow = false end
+            if Boost.Level >= 2 then
+                if obj:IsA("MeshPart") and obj.TextureID ~= "" then
+                    Boost:Write(obj, "TextureID", "")
+                end
+                if obj:FindFirstAncestorOfClass("Accessory") then
+                    Boost:Write(obj, "Transparency", 1)
+                end
+            end
+        elseif Boost.Level >= 2 then
+            if cls == "Sound" then
+                Boost:Write(obj, "Volume", 0)
+            elseif (cls == "Decal" or cls == "Texture") and obj:FindFirstAncestorOfClass("Accessory") then
+                Boost:Write(obj, "Transparency", 1)
+            elseif cls == "SpecialMesh" and obj:FindFirstAncestorOfClass("Accessory") then
+                Boost:Write(obj, "TextureId", "")
+            elseif cls == "Shirt" then
+                Boost:Write(obj, "ShirtTemplate", "")
+            elseif cls == "Pants" then
+                Boost:Write(obj, "PantsTemplate", "")
+            elseif cls == "ShirtGraphic" then
+                Boost:Write(obj, "Graphic", "")
+            end
+        end
+    end
+
+    local Cache = {}
+    local function RefreshCache()
+        local origin = Workspace:FindFirstChild("_WorldOrigin")
+        Cache.Map = Workspace:FindFirstChild("Map")
+        Cache.Origin = origin
+        Cache.Characters = Workspace:FindFirstChild("Characters")
+        Cache.Enemies = Workspace:FindFirstChild("Enemies")
+        Cache.NPCs = Workspace:FindFirstChild("NPCs")
+        Cache.Boats = Workspace:FindFirstChild("Boats")
+        Cache.Cam = Workspace.CurrentCamera
+    end
+
+    -- 5. Zone classifier: completely ignores Workspace.Map so StreamingEnabled never stutters on teleport
+    local function ClassifyZone(obj)
+        local map = Cache.Map
+        local origin = Cache.Origin
+        local chars = Cache.Characters
+        local enemies = Cache.Enemies
+        local npcs = Cache.NPCs
+        local boats = Cache.Boats
+        local cam = Cache.Cam or Workspace.CurrentCamera
+
+        local top = obj
+        local p = obj.Parent
+        while p and p ~= Workspace do
+            if p == map then return "map" end
+            if p == origin then
+                if SAFE_ORIGIN_FOLDERS[top.Name] then return "protected" end
+                return "origin"
+            end
+            if p == chars or p == enemies or p == npcs or p == boats then return "entity" end
+            if p == cam then return "cam" end
+            top = p
+            p = p.Parent
+        end
+
+        if top == map then return "map" end
+        if top == origin then return "protected" end
+        if top == chars or top == enemies or top == npcs or top == boats then return "entity" end
+        if top == cam then return "cam" end
+        if top.Name == "RJRBountyTweenPart" or top.Name == "ESP_Highlight"
+            or top:IsA("Terrain") or top:IsA("Tool") then
+            return "protected"
+        end
+        if top:IsA("Model") and (top:FindFirstChildOfClass("Humanoid")
+            or top:FindFirstChildOfClass("VehicleSeat")
+            or top:FindFirstChildOfClass("Seat")) then
+            return "entity"
+        end
+        return "loose_fx"
+    end
+
+    local function SweepLighting(self)
+        for _, obj in ipairs(self.Lighting:GetDescendants()) do
+            if obj:IsA("Atmosphere") then
+                self:Write(obj, "Density", 0)
+                self:Write(obj, "Glare", 0)
+                self:Write(obj, "Haze", 0)
+            elseif obj:IsA("Clouds") then
                 self:Write(obj, "Enabled", false)
-            end
-            return true
-        elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight")
-            or obj:IsA("PostEffect") or obj:IsA("Clouds") then
-            self:Write(obj, "Enabled", false)
-            return true
-        elseif obj:IsA("Explosion") then
-            self:Write(obj, "Visible", false)
-            self:Write(obj, "BlastPressure", 0)
-            return true
-        elseif self.Level >= 2 and obj:IsA("Sound") and obj:IsDescendantOf(Workspace) then
-            self:Write(obj, "Volume", 0)
-            return true
-        end
-        return false
-    end
-
-    function Boost:Apply(obj)
-        if self:ApplyFastVFX(obj) then return end
-        local isGui, inCombat, inAccessory, inSafeOrLoc, inVfxFolder = self:Classify(obj)
-        if isGui or inSafeOrLoc then return end
-        if obj:IsA("Atmosphere") then
-            self:Write(obj, "Density", 0)
-            self:Write(obj, "Glare", 0)
-            self:Write(obj, "Haze", 0)
-        elseif obj:IsA("BasePart") then
-            self:Write(obj, "CastShadow", false)
-            if not inCombat then
-                self:Write(obj, "Material", Enum.Material.SmoothPlastic)
-                self:Write(obj, "Reflectance", 0)
-                if self.Level >= 2 then
-                    if obj:IsA("MeshPart") then self:Write(obj, "TextureID", "") end
-                    if inVfxFolder then self:Write(obj, "Transparency", 1) end
-                end
-            elseif self.Level >= 2 and inAccessory then
-                self:Write(obj, "Transparency", 1)
-                if obj:IsA("MeshPart") then self:Write(obj, "TextureID", "") end
-            end
-        elseif obj:IsA("Decal") or obj:IsA("Texture") then
-            if not inCombat or (self.Level >= 2 and inAccessory) then
-                self:Write(obj, "Transparency", 1)
-            end
-        elseif self.Level >= 2 then
-            if obj:IsA("SpecialMesh") and (not inCombat or inAccessory) then
-                self:Write(obj, "TextureId", "")
-            elseif obj:IsA("Shirt") then
-                self:Write(obj, "ShirtTemplate", "")
-            elseif obj:IsA("Pants") then
-                self:Write(obj, "PantsTemplate", "")
-            elseif obj:IsA("ShirtGraphic") then
-                self:Write(obj, "Graphic", "")
+            elseif obj:IsA("PostEffect") then
+                pcall(DisablePostEffect, obj)
             end
         end
     end
 
-    function Boost:Push(obj, mode)
-        local t = self.Tail + 1
-        self.Tail = t
-        self.QObj[t] = obj
-        self.QMode[t] = mode
+    local function SweepEffectTemplates(self, runId, budget)
+        local root = ReplicatedStorage:FindFirstChild("Effect")
+        if not root then return end
+        local t0 = os.clock()
+        local list = root:GetDescendants()
+        for i = 1, #list do
+            if not self.Enabled or self.RunId ~= runId or not GravityState.ScriptAlive then return end
+            local obj = list[i]
+            if obj and obj.Parent then
+                local cls = obj.ClassName
+                if VFX_CLASSES[cls] then
+                    DisableVFX(obj)
+                elseif FX_GUI_CLASSES[cls] and not PROTECTED_GUI_NAMES[obj.Name] then
+                    pcall(DisableGuiFX, obj)
+                end
+            end
+            if i % 128 == 0 and os.clock() - t0 >= budget then
+                task.wait()
+                t0 = os.clock()
+            end
+        end
     end
 
-    function Boost:Drain()
-        local began, count = os.clock(), 0
-        while self.Head <= self.Tail and count < 240 and os.clock() - began < 0.0022 do
-            local h = self.Head
-            local obj = self.QObj[h]
-            local mode = self.QMode[h]
-            self.QObj[h] = nil
-            self.QMode[h] = nil
-            self.Head = h + 1
-            count = count + 1
-            if mode == 0 then
-                local saved = obj and self.Saved[obj]
-                if saved then
-                    for property, record in pairs(saved) do
-                        pcall(function()
-                            if obj[property] == record.Applied then obj[property] = record.Original end
-                        end)
-                    end
-                    self.Saved[obj] = nil
-                end
-                if obj then self.Seen[obj] = nil end
-            elseif self.Level > 0 and obj and obj.Parent and not self.Seen[obj] then
-                self.Seen[obj] = true
-                pcall(self.Apply, self, obj)
-                if mode == 2 then
-                    local children = obj:GetChildren()
-                    for i = 1, #children do
-                        self:Push(children[i], 2)
+    local function ProcessFXObject(obj)
+        local cls = obj.ClassName
+        if VFX_CLASSES[cls] then
+            DisableVFX(obj)
+        elseif FX_GUI_CLASSES[cls] then
+            pcall(DisableGuiFX, obj)
+        elseif PART_CLASSES[cls] then
+            pcall(HideSkillPart, obj)
+        elseif cls == "SpecialMesh" then
+            pcall(ZeroSpecialMesh, obj)
+        elseif FX_STRIP_CLASSES[cls] then
+            pcall(StripSkillVisual, obj)
+        elseif cls == "Sound" and Boost.Level >= 2 then
+            Boost:Write(obj, "Volume", 0)
+        end
+    end
+
+    function Boost:RunInitialSweep(runId)
+        task.spawn(function()
+            RefreshCache()
+            local budget = self.BudgetSec
+            local t0 = os.clock()
+
+            SweepLighting(self)
+            HookCameraShake()
+            HookClientEffectModule()
+            SweepEffectTemplates(self, runId, budget)
+
+            -- Scan _WorldOrigin (skipping SafeZones, VArenaDimension, Locations, Spawns; never touching Map)
+            local origin = Cache.Origin
+            if origin and origin.Parent then
+                for _, child in ipairs(origin:GetChildren()) do
+                    if not self.Enabled or self.RunId ~= runId or not GravityState.ScriptAlive then return end
+                    if not SAFE_ORIGIN_FOLDERS[child.Name] then
+                        local list = child:GetDescendants()
+                        list[#list + 1] = child
+                        for i = 1, #list do
+                            if not self.Enabled or self.RunId ~= runId or not GravityState.ScriptAlive then return end
+                            local obj = list[i]
+                            if obj and obj.Parent then
+                                ProcessFXObject(obj)
+                            end
+                            if i % 96 == 0 and os.clock() - t0 >= budget then
+                                task.wait()
+                                t0 = os.clock()
+                            end
+                        end
                     end
                 end
             end
-        end
-        if self.Head > self.Tail then
-            self.QObj, self.QMode, self.Head, self.Tail = {}, {}, 1, 0
-            if self.Level == 0 and self.Worker then
-                self.Worker:Disconnect()
-                self.Worker = nil
+
+            -- Characters / Enemies / NPCs / Boats: kill VFX & shadows (plus accessories/sounds at Level 2)
+            for _, folder in ipairs({ Cache.Characters, Cache.Enemies, Cache.NPCs, Cache.Boats }) do
+                if folder and folder.Parent then
+                    local list = folder:GetDescendants()
+                    for i = 1, #list do
+                        if not self.Enabled or self.RunId ~= runId or not GravityState.ScriptAlive then return end
+                        local obj = list[i]
+                        if obj and obj.Parent then
+                            local cls = obj.ClassName
+                            if VFX_CLASSES[cls] then
+                                DisableVFX(obj)
+                            else
+                                pcall(ApplyEntityObject, obj)
+                            end
+                        end
+                        if i % 128 == 0 and os.clock() - t0 >= budget then
+                            task.wait()
+                            t0 = os.clock()
+                        end
+                    end
+                end
             end
+
+            -- Loose skill FX spawned directly under Workspace (ignoring Map & entities)
+            local map = Cache.Map
+            for _, top in ipairs(Workspace:GetChildren()) do
+                if not self.Enabled or self.RunId ~= runId or not GravityState.ScriptAlive then return end
+                if top ~= map and top ~= origin
+                    and top ~= Cache.Characters and top ~= Cache.Enemies and top ~= Cache.NPCs and top ~= Cache.Boats
+                    and top.Name ~= "RJRBountyTweenPart" and top.Name ~= "ESP_Highlight"
+                    and not top:IsA("Terrain") and not top:IsA("Tool")
+                    and not (top:IsA("Model") and (top:FindFirstChildOfClass("Humanoid")
+                        or top:FindFirstChildOfClass("VehicleSeat")
+                        or top:FindFirstChildOfClass("Seat"))) then
+                    local list = top:GetDescendants()
+                    list[#list + 1] = top
+                    for i = 1, #list do
+                        if not self.Enabled or self.RunId ~= runId or not GravityState.ScriptAlive then return end
+                        local obj = list[i]
+                        if obj and obj.Parent then
+                            ProcessFXObject(obj)
+                        end
+                        if i % 128 == 0 and os.clock() - t0 >= budget then
+                            task.wait()
+                            t0 = os.clock()
+                        end
+                    end
+                end
+            end
+        end)
+    end
+
+    function Boost:RestoreSaved()
+        for obj, props in pairs(self.Saved) do
+            if obj and props then
+                for property, record in pairs(props) do
+                    pcall(function()
+                        if obj[property] == record.Applied then
+                            obj[property] = record.Original
+                        end
+                    end)
+                end
+            end
+            self.Saved[obj] = nil
         end
     end
 
@@ -960,16 +1271,13 @@ do
         local prevLevel = self.Level
         self.Level = targetLevel
         self.Enabled = targetLevel > 0
+        self.RunId += 1
 
         if self.WorldAdded then self.WorldAdded:Disconnect(); self.WorldAdded = nil end
         if self.LightAdded then self.LightAdded:Disconnect(); self.LightAdded = nil end
-        self.QObj, self.QMode, self.Head, self.Tail = {}, {}, 1, 0
-        self.Seen = setmetatable({}, { __mode = "k" })
 
         if prevLevel == 2 and targetLevel == 1 then
-            for obj in pairs(self.Saved) do
-                self:Push(obj, 0)
-            end
+            self:RestoreSaved()
         end
 
         if targetLevel > 0 then
@@ -980,44 +1288,76 @@ do
                 end
                 self.FlagApplied = pcall(setfflag, self.FlagName, "1500")
             end
+
             self:Write(self.Lighting, "GlobalShadows", false)
-            self:Write(self.Lighting, "FogEnd", 9e9)
             self:Write(self.Lighting, "ShadowSoftness", 0)
+            self:Write(self.Lighting, "FogEnd", 9e9)
+            self:Write(self.Lighting, "EnvironmentDiffuseScale", 0)
+            self:Write(self.Lighting, "EnvironmentSpecularScale", 0)
+
             local terrain = Workspace:FindFirstChildOfClass("Terrain")
             if terrain then
                 self:Write(terrain, "WaterWaveSize", 0)
                 self:Write(terrain, "WaterWaveSpeed", 0)
                 self:Write(terrain, "WaterReflectance", 0)
-                self:Write(terrain, "WaterTransparency", 0)
+                self:Write(terrain, "WaterTransparency", 1)
                 if type(sethiddenproperty) == "function" then
                     pcall(sethiddenproperty, terrain, "Decoration", false)
                     self.DecorationHidden = true
                 end
             end
+
             pcall(function()
                 local rendering = settings().Rendering
                 self:Write(rendering, "QualityLevel", Enum.QualityLevel.Level01)
-                if targetLevel >= 2 then
-                    self:Write(rendering, "MeshPartDetailLevel", Enum.MeshPartDetailLevel.Level04)
-                end
+                self:Write(rendering, "MeshPartDetailLevel",
+                    targetLevel >= 2 and Enum.MeshPartDetailLevel.Level04 or Enum.MeshPartDetailLevel.Level01)
             end)
-            self:Push(Workspace, 2)
-            self:Push(self.Lighting, 2)
+
+            RefreshCache()
+            self:RunInitialSweep(self.RunId)
+
             self.WorldAdded = Workspace.DescendantAdded:Connect(function(obj)
-                if self.Level <= 0 then return end
-                local ok, handled = pcall(self.ApplyFastVFX, self, obj)
-                if not (ok and handled) then
-                    self:Push(obj, 1)
+                if not self.Enabled then return end
+                local cls = obj.ClassName
+                if not TRACKED_CLASSES[cls] then return end
+                if obj.Name == "RJRBountyTweenPart" or obj.Name == "ESP_Highlight" then return end
+
+                if not Cache.Map or not Cache.Map.Parent then RefreshCache() end
+                if Cache.Map and obj:IsDescendantOf(Cache.Map) then return end
+
+                if VFX_CLASSES[cls] then
+                    DisableVFX(obj)
+                    return
+                end
+
+                local zone = ClassifyZone(obj)
+                if zone == "protected" or zone == "map" then return end
+
+                if zone == "origin" or zone == "cam" or zone == "loose_fx" then
+                    ProcessFXObject(obj)
+                    return
+                end
+
+                if zone == "entity" then
+                    pcall(ApplyEntityObject, obj)
                 end
             end)
+
             self.LightAdded = self.Lighting.DescendantAdded:Connect(function(obj)
-                if self.Level <= 0 then return end
-                self:Push(obj, 1)
+                if not self.Enabled then return end
+                if obj:IsA("Atmosphere") then
+                    self:Write(obj, "Density", 0)
+                    self:Write(obj, "Glare", 0)
+                    self:Write(obj, "Haze", 0)
+                elseif obj:IsA("Clouds") then
+                    self:Write(obj, "Enabled", false)
+                elseif obj:IsA("PostEffect") then
+                    pcall(DisablePostEffect, obj)
+                end
             end)
         else
-            for obj in pairs(self.Saved) do
-                self:Push(obj, 0)
-            end
+            self:RestoreSaved()
             local terrain = Workspace:FindFirstChildOfClass("Terrain")
             if terrain and self.DecorationHidden and type(sethiddenproperty) == "function" then
                 pcall(sethiddenproperty, terrain, "Decoration", true)
@@ -1031,10 +1371,6 @@ do
                 end
             end
         end
-
-        if not self.Worker then
-            self.Worker = RunService.Heartbeat:Connect(function() SafeCall(self.Drain, self) end)
-        end
     end
 
     function Boost:SetEnabled(value)
@@ -1042,11 +1378,13 @@ do
     end
 
     function Boost:Shutdown()
+        if camOffsetConn then camOffsetConn:Disconnect(); camOffsetConn = nil end
+        if camCharConn then camCharConn:Disconnect(); camCharConn = nil end
         self:Set3DRenderDisabled(false)
         self:ApplyFPSCap("Default", true)
         self:SetMode(false, false)
     end
-end
+end)()
 
 local WeaponLockUntil = 0
 -- Hold Weapon waits 3 seconds after a team is assigned; use a short
