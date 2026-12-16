@@ -1997,7 +1997,9 @@ ApplyBountyRange(Settings.HopBountyRange)
 local HUD = {}
 
 local function SetupHUD()
-local RE_EXECUTE_URL = ""
+-- Single place for the re-execute link used after every server hop (see HUD.QueueReExecute).
+local RE_EXECUTE_URL = "https://raw.githubusercontent.com/ThienbaoSylphin/SylPhin/refs/heads/main/Auto_Bounty_SylPhin_Optimized%20(1).lua"
+HUD.ReExecuteUrl = RE_EXECUTE_URL
 local SCRIPT_START_TICK = tick()
 local env = getgenv and getgenv()
 local TOTAL_FOLDER = "workspace/AutoBountyMain"
@@ -2613,7 +2615,7 @@ local HopWaitUntil = 0
 -- Queuing once at startup breaks on executors that keep getgenv across hops: the queue is
 -- consumed by the first teleport, so later hops had nothing queued.
 local QueuedReExecuteJob = nil
-function HUD.QueueAutoReExecute()
+function HUD.QueueReExecute()
     if QueuedReExecuteJob == game.JobId then return true end
     local lines = {
         "repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer",
@@ -2627,7 +2629,13 @@ function HUD.QueueAutoReExecute()
         lines[#lines + 1] = "getgenv().AutoBountyMinimizeOnResume = true"
     end
     lines[#lines + 1] = string.format("getgenv().AutoBountyRunTime = %.0f", HUD.GetRunTime and HUD.GetRunTime() or 0)
-    lines[#lines + 1] = 'https://raw.githubusercontent.com/ThienbaoSylphin/SylPhin/refs/heads/main/Auto_Bounty_SylPhin_Optimized%20(1).lua'
+    lines[#lines + 1] = string.format([[
+local ok = pcall(function()
+    loadstring(game:HttpGet(%q))()
+end)
+if not ok and isfile and isfile("SylPhinBounty.lua") then
+    loadstring(readfile("SylPhinBounty.lua"))()
+end]], tostring(HUD.ReExecuteUrl or ""))
     local source = table.concat(lines, "\n") .. "\n"
     local queued = false
     if type(queue_on_teleport) == "function" then
@@ -2689,7 +2697,7 @@ local function BeginHopMatch()
             pcall(function()
                 writefile("sylphin_hop_minimize_" .. LocalPlayer.UserId .. ".txt", tostring(os.time()))
             end)
-            HUD.QueueAutoReExecute()
+            HUD.QueueReExecute()
             local teleportOk = pcall(function() browser:InvokeServer("teleport", target.Job) end)
             if not teleportOk then
                 HopPhase = "idle"
