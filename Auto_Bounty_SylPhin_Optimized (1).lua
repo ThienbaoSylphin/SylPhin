@@ -8,7 +8,7 @@ while true do
     end
     break
 end
-task.wait(0.35)
+task.wait(1.2)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -120,10 +120,10 @@ local Settings = {
     ESP_ShowDistance = true,
     ESP_ShowPVP = true,
     ESP_FontSize = 16,
-    LockTime = 45,
+    LockTime = 90,
     HoldWeapon = "Melee",
     ServerRegion = "Singapore",
-    HopPlayerRange = "5-11",
+    HopPlayerRange = "1-12",
     HopBountyRange = "> 3M",
     AutoLoadConfig = true,
     AutoSaveConfig = true,
@@ -1328,11 +1328,6 @@ local Aim = {
     Pos = nil,
     Part = nil,
     Position = nil,
-    LiveRootPos = nil,
-    LiveInGunRange = false,
-    LiveHitTable = { nil },
-    ToolRemotes = setmetatable({}, { __mode = "k" }),
-    EdgeUntil = 0,
     MouseHookInstalled = false,
     GameHookReady = false,
     MouseMod = nil,
@@ -1340,29 +1335,6 @@ local Aim = {
     MouseMT = nil,
     MouseGame = nil
 }
-
-function Aim:RegisterTool(tool)
-    if typeof(tool) ~= "Instance" or not tool:IsA("Tool") then return end
-    for _, child in ipairs(tool:GetChildren()) do
-        if child:IsA("RemoteEvent") or child:IsA("UnreliableRemoteEvent") then
-            self.ToolRemotes[child] = true
-        end
-    end
-end
-
--- Tạo CFrame chuẩn có cả Position lẫn LookVector hướng xuyên qua tâm mục tiêu (giúp 100% chiêu đọc Mouse.Hit.LookVector lao thẳng vào địch thay vì lệch hướng Bắc)
-function Aim:BuildHitCF(predPos, myRoot)
-    if not predPos then return nil end
-    local origin = (myRoot and myRoot.Position)
-        or (Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.Position)
-    if origin then
-        local delta = predPos - origin
-        if delta.Magnitude >= 0.5 then
-            return CFrame.lookAt(predPos, predPos + delta.Unit)
-        end
-    end
-    return CFrame.new(predPos)
-end
 
 local AimPredictor = {
     Root = nil,
@@ -1452,11 +1424,10 @@ function AimPredictor:GetPredictedPosition(root, myRoot, leadScale)
     local vel = self:Sample(root)
     local basePos = root.Position
     local dist = myRoot and (basePos - myRoot.Position).Magnitude or 0
-    local lead = math.clamp(0.09 + (dist / 1050), 0.09, 0.32) * (leadScale or 1)
+    local lead = math.clamp(0.10 + (dist / 1050), 0.10, 0.33) * (leadScale or 1)
     local offset = Vector3.new(vel.X * lead, vel.Y * lead * 0.55, vel.Z * lead)
-    local maxOff = dist < 22 and math.max(dist * 0.65, 6.5) or self.MaxLeadOffset
-    if offset.Magnitude > maxOff then
-        offset = offset.Unit * maxOff
+    if offset.Magnitude > self.MaxLeadOffset then
+        offset = offset.Unit * self.MaxLeadOffset
     end
     return basePos + offset, vel
 end
@@ -1501,11 +1472,6 @@ local function SyncLocalCharCache()
         LocalCharCache.V4CheckAt = os.clock()
         LocalCharCache.AccSpeed = 0
         LocalCharCache.AccCheckAt = 0
-        if not char:FindFirstChild("AntiMover") then
-            local antiMover = Instance.new("Folder")
-            antiMover.Name = "AntiMover"
-            antiMover.Parent = char
-        end
     else
         local hrp = LocalCharCache.HRP
         if not hrp or hrp.Parent ~= char then
@@ -1597,7 +1563,6 @@ local function EquipTool(tool)
     local char = SyncLocalCharCache()
     local hum = LocalCharCache.Hum
     if not hum or hum.Health <= 0 or hum.Sit or not tool then return false end
-    Aim:RegisterTool(tool)
     if tool.Parent == char then return true end
     pcall(CallHumanoidEquip, hum, tool)
     if tool.Parent == char then return true end
@@ -1697,13 +1662,13 @@ local function GetLiveSafeZones()
     return LiveSafeZonesCache
 end
 
-local function IsInSafeZone(plr, fallbackPos)
+local function IsInSafeZone(plr)
     if not plr or not plr.Character then return false end
     local char = plr.Character
     if char:FindFirstChild("TempSafeZone") then return true end
     local hrp = char:FindFirstChild("HumanoidRootPart")
-    local pos = (hrp and hrp.Position) or fallbackPos
-    if not pos then return false end
+    if not hrp then return false end
+    local pos = hrp.Position
     local live = GetLiveSafeZones()
     for i = 1, #live do
         local z = live[i]
@@ -1939,42 +1904,20 @@ end
 
 local function EvaluateTarget(plr)
     if not plr or plr == LocalPlayer then return false, "self" end
-    local tgTeam = plr.Team
-    if not tgTeam or (tgTeam.Name ~= "Pirates" and tgTeam.Name ~= "Marines") then
-        return false, "no_team"
-    end
-    local myTeam = LocalPlayer.Team
-    if myTeam and myTeam.Name == "Marines" and tgTeam.Name == "Marines" then
-        return false, "same_team"
-    end
-    if IsPVPDisabled(plr) then return false, "pvp_disabled" end
-
     local char = plr.Character
-    if not char or not char.Parent then return false, "no_character" end
+    if not char then return false, "no_character" end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     local hum = char:FindFirstChildOfClass("Humanoid")
-    local pos = nil
-    local unstreamed = false
-
-    if hrp and hum then
-        if hum.Health <= 0 then return false, "dead" end
-        pos = hrp.Position
-    else
-        if hum and hum.Health <= 0 then return false, "dead" end
-        local okPivot, pivotCF = pcall(char.GetPivot, char)
-        if not okPivot or not pivotCF then
-            return false, "missing_parts"
-        end
-        local p = pivotCF.Position
-        -- Bỏ qua pivot gốc (0,0,0) chưa spawn hoặc skybox raid/dungeon (Y > 4500)
-        if (p.X * p.X + p.Z * p.Z) < 2500 or p.Y > 4500 then
-            return false, "missing_parts"
-        end
-        pos = p
-        unstreamed = true
-    end
-
+    if not hrp or not hum then return false, "missing_parts" end
+    if hum.Health <= 0 then return false, "dead" end
+    local pos = hrp.Position
     if pos.Y < -100 then return false, "too_low" end
+    if IsPVPDisabled(plr) then return false, "pvp_disabled" end
+    local myTeam = LocalPlayer.Team
+    local tgTeam = plr.Team
+    if myTeam and tgTeam and myTeam.Name == "Marines" and tgTeam.Name == "Marines" then
+        return false, "same_team"
+    end
     local myHRP = GetHRP(LocalPlayer)
     if not myHRP then return false, "no_local_hrp" end
     local dSelf = pos - myHRP.Position
@@ -1998,10 +1941,10 @@ local function EvaluateTarget(plr)
         end
     end
     if IsInFriendlyPvp(plr) then return false, "friendly_pvp" end
-    if IsInSafeZone(plr, pos) and not (plr == CurrentTarget and Stay.Combat.Engaged
+    if IsInSafeZone(plr) and not (plr == CurrentTarget and Stay.Combat.Engaged
         and Stay.Combat.Player == plr and Stay.Combat.Character == char
         and Stay.Combat.OwnCharacter == LocalPlayer.Character) then return false, "safe_zone" end
-    return true, unstreamed and "unstreamed" or nil, pos
+    return true, nil
 end
 
 local LockGuard = {
@@ -2050,13 +1993,15 @@ local function GetNearestTarget()
     PurgeExpiredSkips(now)
     for _, plr in ipairs(Players:GetPlayers()) do
         if not IsTempSkipped(plr, now) and not LockGuard.IsLockedOut(plr) then
-            local ok, mode, pos = EvaluateTarget(plr)
-            if ok and pos then
-                -- Ưu tiên con mồi đã stream sẵn ở gần trước, hết mới phóng thẳng sang đảo xa qua Model:GetPivot()
-                local dist = (pos - myHRP.Position).Magnitude + (mode == "unstreamed" and 350 or 0)
-                if dist < bestDist then
-                    best = plr
-                    bestDist = dist
+            local ok = select(1, EvaluateTarget(plr))
+            if ok then
+                local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local dist = (hrp.Position - myHRP.Position).Magnitude
+                    if dist < bestDist then
+                        best = plr
+                        bestDist = dist
+                    end
                 end
             end
         end
@@ -2068,22 +2013,15 @@ local function UpdateAimTarget()
     local root = CurrentTargetRoot
     if root and root.Parent then
         local myRoot = GetHRP(LocalPlayer)
-        local rPos = root.Position
-        local predPos = AimPredictor:GetPredictedPosition(root, myRoot, 1) or rPos
+        local predPos = AimPredictor:GetPredictedPosition(root, myRoot, 1) or root.Position
         Aim.Part = root
         Aim.Position = predPos
-        Aim.Pos = Aim:BuildHitCF(predPos, myRoot)
-        Aim.LiveRootPos = rPos
-        Aim.LiveHitTable[1] = root
-        Aim.LiveInGunRange = not myRoot or (rPos - myRoot.Position).Magnitude < 235
+        Aim.Pos = CFrame.new(predPos)
     else
         AimPredictor:Reset()
         Aim.Part = nil
         Aim.Pos = nil
         Aim.Position = nil
-        Aim.LiveRootPos = nil
-        Aim.LiveHitTable[1] = nil
-        Aim.LiveInGunRange = false
     end
 end
 
@@ -2311,86 +2249,17 @@ do
         end
     end
 
-    local SkillSend = { Interval = 1 / 35, Last = setmetatable({}, { __mode = "k" }), Seen = 0, Misses = 0, Mode = "none" }
+    local SkillSend = { Interval = 1 / 30, Last = setmetatable({}, { __mode = "k" }), Seen = 0, Misses = 0, Mode = "none" }
     local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
-    local shootGunEvent = Net and Net:FindFirstChild("RE/ShootGunEvent")
-    local dummyRE = Instance.new("RemoteEvent")
-    local rawFireServer = dummyRE.FireServer
-    dummyRE:Destroy()
-    local toolRemotes = Aim.ToolRemotes
-
-    -- Quét đăng ký trước toàn bộ Remote con của vũ khí ngoài luồng __namecall (0 gọi __index bên trong __namecall -> không bao giờ làm hỏng L->namecall)
-    task.spawn(function()
-        while true do
-            if not shootGunEvent and Net then
-                shootGunEvent = Net:FindFirstChild("RE/ShootGunEvent")
-            end
-            local char = LocalPlayer.Character
-            if char then
-                for _, item in ipairs(char:GetChildren()) do
-                    if item:IsA("Tool") then Aim:RegisterTool(item) end
-                end
-            end
-            local bp = LocalPlayer:FindFirstChild("Backpack")
-            if bp then
-                for _, item in ipairs(bp:GetChildren()) do
-                    if item:IsA("Tool") then Aim:RegisterTool(item) end
-                end
-            end
-            task.wait(1.5)
-        end
-    end)
-
     local oldNamecall
     local function namecallHook(self, ...)
-        if not isCaller() and getnamecallmethod() == "FireServer" then
-            local aimPos = Aim.Position
-            local activeAim = aimPos ~= nil
-                and CurrentTargetRoot ~= nil
-                and Settings.AutoBounty
-                and not FleeActive
-
-            -- Auto-hit 100% đạn Súng qua RE/ShootGunEvent (dùng rawequal & rawFireServer an toàn tuyệt đối cho L->namecall)
-            if activeAim and shootGunEvent and rawequal(self, shootGunEvent) and Aim.LiveInGunRange and Aim.LiveRootPos then
-                return rawFireServer(self, Aim.LiveRootPos, Aim.LiveHitTable)
-            end
-
-            -- Silent Aim trực tiếp cho các Remote con của Tool đã đăng ký trong bảng băm toolRemotes (0 truy cập thuộc tính Instance)
-            if toolRemotes[self] then
-                local nArgs = select("#", ...)
-                local arg1 = (...)
-                if typeof(arg1) == "Vector3" then
-                    if nArgs == 1 and tostring(self) == "RemoteEvent" then
-                        SkillSend.Seen = SkillSend.Seen + 1
-                        local now = os.clock()
-                        if now >= (Aim.EdgeUntil or 0) then
-                            local last = SkillSend.Last[self]
-                            if last and now - last < SkillSend.Interval then
-                                return nil
-                            end
-                        end
-                        SkillSend.Last[self] = now
-                    end
-                    if activeAim then
-                        if nArgs == 1 then
-                            return rawFireServer(self, aimPos)
-                        end
-                        return rawFireServer(self, aimPos, select(2, ...))
-                    end
-                elseif typeof(arg1) == "CFrame" and activeAim and Aim.Pos then
-                    if nArgs == 1 then
-                        return rawFireServer(self, Aim.Pos)
-                    end
-                    return rawFireServer(self, Aim.Pos, select(2, ...))
-                end
-            elseif select("#", ...) == 1 and typeof((...)) == "Vector3" and tostring(self) == "RemoteEvent" then
+        if select("#", ...) == 1 and typeof((...)) == "Vector3" then
+            if not isCaller() and getnamecallmethod() == "FireServer" and tostring(self) == "RemoteEvent" then
                 SkillSend.Seen = SkillSend.Seen + 1
                 local now = os.clock()
-                if now >= (Aim.EdgeUntil or 0) then
-                    local last = SkillSend.Last[self]
-                    if last and now - last < SkillSend.Interval then
-                        return nil
-                    end
+                local last = SkillSend.Last[self]
+                if last and now - last < SkillSend.Interval then
+                    return nil
                 end
                 SkillSend.Last[self] = now
             end
@@ -2409,7 +2278,6 @@ do
 end
 
 local function InstallAimHooks(tool)
-    if tool then Aim:RegisterTool(tool) end
     SafeCall(SkillSendOnCast, tool)
     SafeCall(InstallGameMouseHook)
     if SafeCall(InstallMouseModuleHook) then return end
@@ -2429,21 +2297,13 @@ end
 local RJR = {
     SnapDist = 115,
     PredictLead = 0.21,
-    TweenSpeed = 325,
+    TweenSpeed = 290,
     OffsetRadius = 13,
-    OffsetRefresh = 0.16,
+    OffsetRefresh = 0.18,
     TweenRefreshDist = 3,
     VEscapeActive = false,
     PortalTPActive = false,
     GravityTPActive = false,
-    DodgingUntil = 0,
-    SkillsEmpty = false,
-    TargetTrackPos = nil,
-    StreamReqAt = 0,
-    UnstreamedLockAt = nil,
-    UnstreamedNearAt = nil,
-    TargetEngagedAt = nil,
-    TargetLowestHP = 1,
     Tween = TweenService
 }
 
@@ -2625,10 +2485,10 @@ do
         return false
     end
 
-    RJR.AccessorySpeeds = { PilotHelmet = 345, HunterCapeBlack = 330 }
+    RJR.AccessorySpeeds = { PilotHelmet = 320, HunterCapeBlack = 300 }
 
     function RJR:Speed()
-        local baseSpeed = self:IsV4() and 320 or self.TweenSpeed
+        local baseSpeed = self:IsV4() and 250 or self.TweenSpeed
         local char = LocalCharCache.Char
         if not char then return baseSpeed end
         local now = os.clock()
@@ -2861,29 +2721,14 @@ do
         local dist = delta.Magnitude
         local step = self.Speed * math.min(deltaTime or (1 / 60), self.MaxDt)
         local nextPos
+        local nextCF
         if dist <= step or dist < 1e-4 then
             nextPos = goalPos
+            nextCF = goal
         else
             nextPos = cur + (delta / dist) * step
+            nextCF = goal.Rotation + nextPos
         end
-
-        -- Xoay ngang thân nhân vật (100% thẳng đứng Y = nextPos.Y, không nghiêng chúc làm gãy hitbox) hướng thẳng vào tọa độ đón đầu của địch
-        local nextCF
-        local tRoot = CurrentTargetRoot
-        local lookPos = (tRoot and tRoot.Parent and (RJR.DodgingUntil or 0) <= tick())
-            and (Aim.Position or tRoot.Position) or nil
-        if lookPos then
-            local dx = lookPos.X - nextPos.X
-            local dz = lookPos.Z - nextPos.Z
-            if (dx * dx + dz * dz) > 0.06 then
-                nextCF = CFrame.lookAt(nextPos, Vector3.new(lookPos.X, nextPos.Y, lookPos.Z))
-            else
-                nextCF = (dist <= step or dist < 1e-4) and goal or (goal.Rotation + nextPos)
-            end
-        else
-            nextCF = (dist <= step or dist < 1e-4) and goal or (goal.Rotation + nextPos)
-        end
-
         self.CurrentPos = nextPos
         self.LastSet = nextPos
         hrp.CFrame = nextCF
@@ -2952,53 +2797,39 @@ do
 
     local CombatVerticalY = 10
     local LastCombatHP = nil
-    local HurtEvadeUntil = 0
 
     local function RandomOffset()
         local now = tick()
         local myHum = GetHumanoid(LocalPlayer)
         local tookHit = false
         if myHum then
-            if LastCombatHP and myHum.Health < LastCombatHP - 18 then
+            if LastCombatHP and myHum.Health < LastCombatHP - 25 then
                 tookHit = true
-                HurtEvadeUntil = now + (RJR.SkillsEmpty and 1.15 or 0.44)
             end
             LastCombatHP = myHum.Health
         end
 
         if tookHit or now >= NextOffsetRefresh then
-            -- Vừa sượt máu thì giật đảo góc 150-210 độ sang phía đối diện để cắt đứt chuỗi M1/combo của địch
-            local stepAng = tookHit and Random:NextNumber(2.5, 3.6) or Random:NextNumber(1.45, 2.75)
-            OffsetAngle = OffsetAngle + stepAng
-            CombatVerticalY = (CombatVerticalY > 0) and Random:NextNumber(-6.5, -2.5) or Random:NextNumber(9.5, 16.5)
+            OffsetAngle = OffsetAngle + Random:NextNumber(1.4, 2.7)
+            CombatVerticalY = (CombatVerticalY > 0) and Random:NextNumber(-7, -3) or Random:NextNumber(8, 16)
             NextOffsetRefresh = now + RJR.OffsetRefresh
         end
 
-        -- Ưu tiên 1: Đang nạp/xả chiêu -> ép sát 3.5 studs ở Y + 2.5 quanh tọa độ đón đầu (công thức dính chiêu chuẩn)
-        local casting = SkillHolding or (not RJR.SkillsEmpty and ((now - LastSkillCastTime) < 0.32))
-        if casting then
-            return Vector3.new(math.cos(OffsetAngle) * 3.5, 2.5, math.sin(OffsetAngle) * 3.5), true, false
-        end
-
-        -- Ưu tiên 2: Vừa trúng đòn (khi không giữ phím skill) -> bật vọt cao thoát chuỗi combo địch
-        if now < HurtEvadeUntil then
-            return Vector3.new(math.cos(OffsetAngle) * 18.5, 25 + math.sin(now * 5) * 4, math.sin(OffsetAngle) * 18.5), false, true
-        end
-
-        -- Ưu tiên 3: Lượn đảo trên/dưới biến ảo (mở rộng ra 15.5 studs khi toàn bộ chiêu đang hồi để địch đánh hụt)
-        local radius = RJR.SkillsEmpty and 15.5 or RJR.OffsetRadius
-        return Vector3.new(math.cos(OffsetAngle) * radius, CombatVerticalY, math.sin(OffsetAngle) * radius), false, false
+        -- Dùng LastSkillCastTime & SkillHolding từ nửa đầu để ép sát mục tiêu khi nạp/xả chiêu
+        local casting = SkillHolding or ((now - LastSkillCastTime) < 0.30)
+        local radius = casting and 3.5 or RJR.OffsetRadius
+        local yOff = casting and 2.5 or CombatVerticalY
+        return Vector3.new(math.cos(OffsetAngle) * radius, yOff, math.sin(OffsetAngle) * radius)
     end
 
     local FXDodge = {
         Until = 0,
         CooldownUntil = 0,
         Goal = nil,
-        SideFlip = 1,
-        Range = 215,
-        Duration = 0.44,
-        Cooldown = 0.50,
-        SideDist = 88,
+        Range = 210,
+        Duration = 0.42,
+        Cooldown = 0.75,
+        SideDist = 85,
         UpDist = 70
     }
 
@@ -3184,14 +3015,12 @@ do
             else
                 flat = flat.Unit
             end
-            FXDodge.SideFlip = -FXDodge.SideFlip
-            local side = Vector3.new(-flat.Z, 0, flat.X) * FXDodge.SideFlip
-            local dodgePos = myHRP.Position + side * FXDodge.SideDist + flat * 26 + Vector3.new(0, FXDodge.UpDist, 0)
+            local side = Vector3.new(-flat.Z, 0, flat.X) * (Random:NextInteger(0, 1) == 0 and 1 or -1)
+            local dodgePos = myHRP.Position + side * FXDodge.SideDist + flat * 25 + Vector3.new(0, FXDodge.UpDist, 0)
 
             FXDodge.Goal = RJR:SafeGoal(myHRP.CFrame.Rotation + dodgePos, false)
             FXDodge.Until = now + FXDodge.Duration
             FXDodge.CooldownUntil = now + FXDodge.Cooldown
-            RJR.DodgingUntil = FXDodge.Until
         end
 
         local function BindFXRemote(obj)
@@ -3283,17 +3112,6 @@ do
             targetRoot = CurrentTargetRoot
         end
         if not targetRoot or not targetRoot.Parent then
-            local trackPos = CurrentTarget and RJR.TargetTrackPos or nil
-            if trackPos
-                and not RJR.VEscapeActive
-                and not (HopActive and HopActive())
-                and not FleeActive
-                and not RJR.PortalTPActive
-                and not RJR.GravityTPActive then
-                AimPredictor:Reset()
-                MoveTo(CFrame.new(trackPos + Vector3.new(0, 24, 0)), RJR:Speed())
-                return
-            end
             if tick() >= FleeGraceUntil then
                 StopTween()
                 if not RJR.VEscapeActive then
@@ -3305,15 +3123,10 @@ do
         end
         CurrentTargetRoot = targetRoot
 
-        local rPos = targetRoot.Position
-        local predictedPos, targetVel = AimPredictor:GetPredictedPosition(targetRoot, myHRP, 1)
-        predictedPos = predictedPos or rPos
+        local predictedPos = AimPredictor:GetPredictedPosition(targetRoot, myHRP, 1) or targetRoot.Position
         Aim.Part = targetRoot
         Aim.Position = predictedPos
-        Aim.Pos = Aim:BuildHitCF(predictedPos, myHRP)
-        Aim.LiveRootPos = rPos
-        Aim.LiveHitTable[1] = targetRoot
-        Aim.LiveInGunRange = (rPos - myHRP.Position).Magnitude < 235
+        Aim.Pos = CFrame.new(predictedPos)
 
         -- Dừng MoveTo khi VEscape / ServerHop / AutoFlee / PortalTP / GravityTP đang bật
         if RJR.VEscapeActive
@@ -3329,27 +3142,11 @@ do
         end
 
         if FXDodge.Until > tick() and FXDodge.Goal then
-            MoveTo(FXDodge.Goal, math.max(RJR:Speed() * 1.45, 375))
+            MoveTo(FXDodge.Goal, math.max(RJR:Speed() * 1.45, 360))
             return
         end
 
-        local offsetVec, isCastingSnap, isHurtEvade = RandomOffset()
-        local baseSpd = RJR:Speed()
-        local flatSpd = targetVel and Vector3.new(targetVel.X, 0, targetVel.Z).Magnitude or 0
-        local chaseSpd = flatSpd > 95 and math.min(flatSpd + 115, 360) or baseSpd
-        if isHurtEvade then
-            chaseSpd = math.max(chaseSpd, 355)
-        elseif isCastingSnap then
-            chaseSpd = math.max(chaseSpd, 338)
-        end
-
-        local standPos = predictedPos + offsetVec
-        local dx = predictedPos.X - standPos.X
-        local dz = predictedPos.Z - standPos.Z
-        local goalCF = (dx * dx + dz * dz) > 0.06
-            and CFrame.lookAt(standPos, Vector3.new(predictedPos.X, standPos.Y, predictedPos.Z))
-            or CFrame.new(standPos)
-        MoveTo(goalCF, chaseSpd)
+        MoveTo(CFrame.new(predictedPos) + RandomOffset(), RJR:Speed())
     end
 
     function StartChase()
@@ -3377,11 +3174,6 @@ do
         Stay.Combat = {}
         CurrentTarget = nil
         CurrentTargetRoot = nil
-        RJR.TargetTrackPos = nil
-        RJR.UnstreamedLockAt = nil
-        RJR.UnstreamedNearAt = nil
-        RJR.TargetEngagedAt = nil
-        RJR.TargetLowestHP = 1
         AimPredictor:Reset()
         UpdateAimTarget()
         StopTween()
@@ -3394,20 +3186,7 @@ do
         CurrentTarget = plr
         Stay.Combat = {}
         Stay:UpdateEngagement(plr)
-        local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") or nil
-        CurrentTargetRoot = root
-        if root then
-            RJR.TargetTrackPos = root.Position
-        elseif plr.Character then
-            local okP, cf = pcall(plr.Character.GetPivot, plr.Character)
-            RJR.TargetTrackPos = okP and cf and cf.Position or nil
-        else
-            RJR.TargetTrackPos = nil
-        end
-        RJR.UnstreamedLockAt = root and nil or tick()
-        RJR.UnstreamedNearAt = nil
-        RJR.TargetEngagedAt = nil
-        RJR.TargetLowestHP = 1
+        CurrentTargetRoot = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") or nil
         AimPredictor:Reset()
         TargetInvalidSince = nil
         TargetLockStart = tick()
@@ -4880,14 +4659,13 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- SERVER HOP NHẸ (BATCH 6 TRANG + EARLY STOP + CHỐNG TỤT FPS)
 -- ═══════════════════════════════════════════════════════════════
-local ServerHopCache = { List = nil, Fetching = false, FetchedAt = 0 }
+local ServerHopCache = { List = nil, Fetching = false }
 local TriedHopJobs = {}
 local HopPhase = "idle"
 local HopPrepStartY = nil
 local HopInterruptedByDanger = false
-local HOP_LANDING_GRACE = 2.5
-local HOP_DELAY = 1.0
-local HOP_COMBAT_DELAY = 4.5
+local HOP_LANDING_GRACE = 5
+local HOP_DELAY = 5
 local HopCooldownUntil = 0
 local HopWaitUntil = 0
 local DoServerHop
@@ -4900,8 +4678,7 @@ do
     local HOP_BATCH_SIZE = 6
     local HOP_MAX_PAGES = 100
     local HOP_TARGET_MATCHES = 8
-    local HOP_BATCH_DELAY = 0.08
-    local HOP_CACHE_TTL = 75
+    local HOP_BATCH_DELAY = 0.1
 
     local function MatchRegion(info)
         if not info then return false end
@@ -4992,39 +4769,22 @@ do
     end
 
     local function GetServerList()
-        if ServerHopCache.List and (tick() - (ServerHopCache.FetchedAt or 0)) < HOP_CACHE_TTL then
-            return ServerHopCache.List
-        end
+        if ServerHopCache.List then return ServerHopCache.List end
         if ServerHopCache.Fetching then
-            local deadline = tick() + 14
+            local deadline = tick() + 20
             while ServerHopCache.Fetching and tick() < deadline do
-                task.wait(0.08)
+                task.wait(0.1)
             end
             return ServerHopCache.List
         end
         ServerHopCache.Fetching = true
-        local ok, servers = pcall(FetchServerList, 12)
+        local ok, servers = pcall(FetchServerList, 16)
         ServerHopCache.Fetching = false
         if ok and type(servers) == "table" and next(servers) then
             ServerHopCache.List = servers
-            ServerHopCache.FetchedAt = tick()
         end
         return ServerHopCache.List
     end
-
-    -- Tải sẵn ngầm danh sách server vào bộ nhớ đệm để khi quét xong mồi là Hop tức thì 0ms chờ mạng
-    task.spawn(function()
-        task.wait(6)
-        while true do
-            if Settings.AutoBounty and not ServerHopCache.Fetching then
-                local age = tick() - (ServerHopCache.FetchedAt or 0)
-                if not ServerHopCache.List or age >= (HOP_CACHE_TTL - 10) then
-                    pcall(GetServerList)
-                end
-            end
-            task.wait(15)
-        end
-    end)
 
     local function CollectMatches(servers, predicate)
         local matches = {}
@@ -5032,33 +4792,25 @@ do
         local now = tick()
         for job, info in pairs(servers) do
             if job ~= game.JobId and not IsJobRecentlyTried(job, now) and predicate(info) then
-                local cnt = tonumber(info.Count) or 0
-                local bty = tonumber(info.Bounty) or 0
-                -- Ưu tiên server đông 7-10 người (nhiều mồi + ít bị lỗi Server Full) và tổng Bounty cao
-                local popScore = (cnt >= 7 and cnt <= 10) and 30 or ((cnt >= 5 and cnt <= 11) and 18 or cnt)
                 matches[#matches + 1] = {
                     Job = job,
                     Region = info.Region,
-                    Count = cnt,
-                    Bounty = bty,
-                    Score = popScore + math.min(bty / 5000000, 20)
+                    Count = info.Count,
+                    Bounty = info.Bounty
                 }
             end
         end
-        table.sort(matches, function(a, b) return a.Score > b.Score end)
         return matches
     end
 
     local function PickServer(servers)
         local matches = CollectMatches(servers, MatchServer)
         if #matches > 0 then
-            local topN = math.min(#matches, 4)
-            return matches[math.random(1, topN)], false
+            return matches[math.random(1, #matches)], false
         end
         local relaxed = CollectMatches(servers, MatchServerRelaxed)
         if #relaxed > 0 then
-            local topN = math.min(#relaxed, 4)
-            return relaxed[math.random(1, topN)], true
+            return relaxed[math.random(1, #relaxed)], true
         end
         return nil, false
     end
@@ -5094,50 +4846,45 @@ do
     local function BeginHopMatch()
         HopPhase = "matching"
         task.spawn(function()
-            local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
-            if not browser then
-                task.wait(2)
+            local servers = GetServerList()
+            local target = PickServer(servers)
+            if not target then
+                ServerHopCache.List = nil
+                servers = GetServerList()
+                target = PickServer(servers)
+            end
+
+            if not HopActive() then return end
+
+            if not target then
+                task.wait(3)
                 HopPhase = "idle"
+                HopCooldownUntil = tick() + HOP_LANDING_GRACE
                 return
             end
 
-            -- Thử liên tiếp tối đa 3 server ứng viên cách nhau 1.8s nếu gặp server vừa bị full
-            for attempt = 1, 3 do
-                if not HopActive() or (CurrentTarget and not Stay.Armed) then
-                    return
-                end
-                if IsBountyAtRisk() or GetCombatStatus() == "BountyAtRisk" then
+            if IsBountyAtRisk() then
+                HopPhase = "preparing"
+                HopInterruptedByDanger = true
+                return
+            end
+
+            local browser = ReplicatedStorage:FindFirstChild("__ServerBrowser")
+            if browser then
+                if GetCombatStatus() == "BountyAtRisk" then
                     HopPhase = "preparing"
                     HopInterruptedByDanger = true
                     return
                 end
-
-                local servers = GetServerList()
-                local target = PickServer(servers)
-                if not target then
-                    ServerHopCache.List = nil
-                    ServerHopCache.FetchedAt = 0
-                    servers = GetServerList()
-                    target = PickServer(servers)
-                end
-
-                if not HopActive() then return end
-
-                if not target then
-                    task.wait(2)
-                    HopPhase = "idle"
-                    HopCooldownUntil = tick() + HOP_LANDING_GRACE
+                if not HopActive() or (CurrentTarget and not Stay.Armed) then
                     return
                 end
-
-                TriedHopJobs[target.Job] = tick() + 90
-                if attempt == 1 then
-                    if HUD and HUD.SaveSessionState then pcall(HUD.SaveSessionState) end
-                    if QueueReExecute then pcall(QueueReExecute) end
-                end
+                TriedHopJobs[target.Job] = tick() + 60
+                if HUD and HUD.SaveSessionState then pcall(HUD.SaveSessionState) end
+                if QueueReExecute then pcall(QueueReExecute) end
                 pcall(function() browser:InvokeServer("teleport", target.Job) end)
-                task.wait(1.8)
             end
+            task.wait(5)
             HopPhase = "idle"
         end)
     end
@@ -5161,7 +4908,7 @@ do
 
     task.spawn(function()
         while true do
-            task.wait(0.15)
+            task.wait(0.2)
             if HopPhase == "waiting" then
                 if IsBountyAtRisk() then
                     HopPhase = "preparing"
@@ -5173,13 +4920,12 @@ do
                 HopPhase = "preparing"
                 HopInterruptedByDanger = true
             elseif HopPhase == "preparing" and not IsBountyAtRisk() then
-                local wasDanger = HopInterruptedByDanger
                 HopInterruptedByDanger = false
                 if CurrentTarget and not Stay.Armed then
                     HopPhase = "idle"
                 elseif Settings.AutoBounty then
                     HopPhase = "waiting"
-                    HopWaitUntil = tick() + (wasDanger and HOP_COMBAT_DELAY or HOP_DELAY)
+                    HopWaitUntil = tick() + HOP_DELAY
                 else
                     HopPhase = "idle"
                 end
@@ -5308,31 +5054,7 @@ do
         return (blur and blur.Enabled) and true or false
     end
 
-    local DirectOM = nil
-    local DirectOMResolved = false
-    local function TryDirectKenActivate()
-        if not DirectOMResolved then
-            DirectOMResolved = true
-            pcall(function()
-                local g = ReplicatedStorage:FindFirstChild("Global")
-                local mod = g and require(g)
-                DirectOM = type(mod) == "table" and mod.OM or nil
-            end)
-        end
-        if DirectOM and type(DirectOM.setActive) == "function" then
-            local ok = pcall(function()
-                DirectOM:setActive(true)
-                CommE:FireServer("Ken", true)
-            end)
-            if ok then return true end
-        end
-        return false
-    end
-
     local function KenPressKey()
-        if TryDirectKenActivate() then
-            return
-        end
         local code = Enum.KeyCode.E
         VirtualInputManager:SendKeyEvent(true, code, false, game)
         task.wait(0.1)
@@ -5401,7 +5123,7 @@ do
 
     task.spawn(function()
         while true do
-            task.wait(0.35)
+            task.wait(0.5)
             pcall(KenStep)
         end
     end)
@@ -5702,7 +5424,7 @@ do
                 task.wait(0.4)
                 continue
             end
-            task.wait(0.04)
+            task.wait(0.1)
             local hum = GetHumanoid(LocalPlayer)
             local hrp = GetHRP(LocalPlayer)
             if not hum or hum.Health <= 0 then
@@ -6093,17 +5815,13 @@ do
     local function UpdatePredictedSkillAim(root)
         if not root or not root.Parent then return end
         local myRoot = GetHRP(LocalPlayer)
-        local rPos = root.Position
-        local predicted = AimPredictor:GetPredictedPosition(root, myRoot, 1) or rPos
+        local predicted = AimPredictor:GetPredictedPosition(root, myRoot, 1) or root.Position
         Aim.Part = root
         Aim.Position = predicted
-        Aim.Pos = Aim:BuildHitCF(predicted, myRoot)
-        Aim.LiveRootPos = rPos
-        Aim.LiveHitTable[1] = root
-        Aim.LiveInGunRange = not myRoot or (rPos - myRoot.Position).Magnitude < 235
+        Aim.Pos = CFrame.new(predicted)
     end
 
-    -- Đặt SkillHolding = true trước khi giữ phím, mở cửa sổ chống rớt gói tin nhấn/nhả phím và luôn trả về false kể cả khi lỗi
+    -- Đặt SkillHolding = true trước khi giữ phím và luôn trả về SkillHolding = false kể cả khi lỗi bằng pcall
     SendSkillKey = function(key, hold, root)
         local code = Enum.KeyCode[string.upper(tostring(key or ""))]
         if not code then return false end
@@ -6111,10 +5829,6 @@ do
         SkillHolding = true
         local keyPressed = false
         local ok, err = pcall(function()
-            if root and root.Parent then
-                UpdatePredictedSkillAim(root)
-            end
-            Aim.EdgeUntil = os.clock() + 0.05
             VirtualInputManager:SendKeyEvent(true, code, false, game)
             keyPressed = true
             local finishAt = tick() + holdSec
@@ -6127,12 +5841,10 @@ do
             if root and root.Parent then
                 UpdatePredictedSkillAim(root)
             end
-            Aim.EdgeUntil = os.clock() + 0.05
             VirtualInputManager:SendKeyEvent(false, code, false, game)
             keyPressed = false
         end)
         if keyPressed then
-            Aim.EdgeUntil = os.clock() + 0.05
             pcall(function()
                 VirtualInputManager:SendKeyEvent(false, code, false, game)
             end)
@@ -6150,7 +5862,7 @@ do
         VirtualUser:ClickButton1(ZERO_CLICK_VEC)
     end
     local function FastM1Weave(dist)
-        if dist > 32 or tick() - LastM1Time < 0.12 then return end
+        if dist > 30 or tick() - LastM1Time < 0.16 then return end
         LastM1Time = tick()
         pcall(TriggerVirtualM1Inner)
     end
@@ -6170,7 +5882,6 @@ do
         SkillCastToken += 1
         local token = SkillCastToken
         LastSkillCastTime = tick()
-        RJR.SkillsEmpty = false
         LockWeapon("skill", hold + 0.08)
         UpdatePredictedSkillAim(root)
         InstallAimHooks(tool)
@@ -6231,7 +5942,7 @@ do
                 if tool and #SkillList(weaponTip, tool) > 0 then
                     local ready = CollectReadySkills(weaponTip, tool)
                     if ready == "prep" or (type(ready) == "table" and #ready > 0) then
-                        LockWeapon("skill-prep", 0.22)
+                        LockWeapon("skill-prep", 0.25)
                         if EquipTool(tool) then
                             local tries = 0
                             while ready == "prep" and tries < 3 do
@@ -6274,7 +5985,6 @@ do
             end
         end
 
-        RJR.SkillsEmpty = true
         FastM1Weave(dist)
     end
 
@@ -6284,7 +5994,7 @@ do
             while true do
                 if Settings.AutoBounty and not FleeActive and not HopActive() then
                     SafeCall(AutoSkillStep)
-                    task.wait(0.03)
+                    task.wait(0.05)
                 else
                     task.wait(0.25)
                 end
@@ -6392,10 +6102,9 @@ do
         if FleeActive or RJR.VEscapeActive or RJR.PortalTPActive or HopActive() then return end
         if tick() - GravityTPLast < GRAVITY_TP_COOLDOWN or tick() - LastSkillCastTime < 0.5 then return end
         local targetRoot, myRoot = CurrentTargetRoot, GetHRP(LocalPlayer)
-        local aim = (targetRoot and targetRoot.Parent and targetRoot.Position)
-            or (CurrentTarget and RJR.TargetTrackPos) or nil
-        if not aim or not myRoot then return end
-        if (aim - myRoot.Position).Magnitude <= GRAVITY_TP_MIN then return end
+        if not targetRoot or not targetRoot.Parent or not myRoot then return end
+        if (targetRoot.Position - myRoot.Position).Magnitude <= GRAVITY_TP_MIN then return end
+        local aim = targetRoot.Position
         if not RJR.GravityTeleport(RJR:SafeGoal(myRoot.CFrame.Rotation + aim + Vector3.new(0, 3, 0), false), aim) then
             GravityTPLast = tick() - GRAVITY_TP_COOLDOWN + 1.5
         end
@@ -6430,13 +6139,13 @@ do
     end)
 
     local AutoPortalConfig = {
-        MinDistance = 950,
-        MinSaveDistance = 380,
-        Cooldown = 8,
-        FailCooldown = 3,
-        SkillHold = 0.15,
-        MenuWait = 2.0,
-        TeleportWait = 1.6,
+        MinDistance = 1200,
+        MinSaveDistance = 500,
+        Cooldown = 15,
+        FailCooldown = 4,
+        SkillHold = 0.25,
+        MenuWait = 2.5,
+        TeleportWait = 2.0,
     }
 
     local GatewaysByWorld = {
@@ -6665,14 +6374,12 @@ do
 
         local targetRoot = CurrentTargetRoot
         local myRoot = GetHRP(LocalPlayer)
-        local targetPos = (targetRoot and targetRoot.Parent and targetRoot.Position)
-            or (CurrentTarget and RJR.TargetTrackPos) or nil
-        if not targetPos or not myRoot then return end
+        if not targetRoot or not targetRoot.Parent or not myRoot then return end
 
-        local distance = (targetPos - myRoot.Position).Magnitude
+        local distance = (targetRoot.Position - myRoot.Position).Magnitude
         if distance < AutoPortalConfig.MinDistance then return end
 
-        local destination, nearestDist = GetNearestGateway(targetPos)
+        local destination, nearestDist = GetNearestGateway(targetRoot.Position)
         if not destination or nearestDist >= (distance - AutoPortalConfig.MinSaveDistance) then
             return
         end
@@ -6704,7 +6411,7 @@ do
                 error("Cannot equip Portal")
             end
 
-            task.wait(0.12)
+            task.wait(0.25)
             SendSkillKey("C", AutoPortalConfig.SkillHold)
 
             local label = nil
@@ -6712,7 +6419,7 @@ do
             while tick() < deadline do
                 label = FindGatewayLabel(destination)
                 if label then break end
-                task.wait(0.07)
+                task.wait(0.2)
             end
 
             if not label then
@@ -6731,11 +6438,11 @@ do
                 if not root or (root.Position - beforePos).Magnitude > 250 then
                     break
                 end
-                if not nudged and tick() - (tpDeadline - AutoPortalConfig.TeleportWait) > 0.25 then
+                if not nudged and tick() - (tpDeadline - AutoPortalConfig.TeleportWait) > 0.35 then
                     nudged = true
                     root.CFrame = root.CFrame * CFrame.new(0, 0, -3)
                 end
-                task.wait(0.06)
+                task.wait(0.1)
             end
         end)
 
@@ -6922,7 +6629,7 @@ do
             local startTime = tick()
             SafeCall(PerformFastAttack)
             local elapsed = tick() - startTime
-            task.wait(math.max(0.075 - elapsed, 0.065))
+            task.wait(math.max(0.1 - elapsed, 0.08))
         end
     end)
 
@@ -7116,61 +6823,19 @@ task.spawn(function()
             end
 
             local inFleeProtected = FleeActive or (nowTick < FleeGraceUntil)
-            -- Đóng băng thời gian LockTime & EngagedAt trong lúc đang bay lên trời hồi máu
-            if FleeActive and CurrentTarget then
-                if TargetLockStart > 0 then
-                    TargetLockStart += loopDt
-                end
-                if RJR.TargetEngagedAt then
-                    RJR.TargetEngagedAt += loopDt
-                end
+            -- Đóng băng thời gian LockTime trong lúc đang bay lên trời hồi máu để không bị skip oan khi lao xuống
+            if FleeActive and CurrentTarget and TargetLockStart > 0 then
+                TargetLockStart += loopDt
             end
 
             if CurrentTarget then
                 Stay:UpdateEngagement(CurrentTarget)
-                local valid, reason, trackPos = EvaluateTarget(CurrentTarget)
+                local valid, reason = EvaluateTarget(CurrentTarget)
                 local gone = not CurrentTarget:IsDescendantOf(Players)
                 if valid and not gone and not IsTempSkipped(CurrentTarget) then
                     TargetInvalidSince = nil
-                    local tChar = CurrentTarget.Character
-                    local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart") or nil
-                    CurrentTargetRoot = tRoot
-                    RJR.TargetTrackPos = (tRoot and tRoot.Position) or trackPos
-                    local myHRP = GetHRP(LocalPlayer)
-
-                    if tRoot then
-                        RJR.UnstreamedLockAt = nil
-                        RJR.UnstreamedNearAt = nil
-                        local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid") or nil
-                        if tHum and tHum.MaxHealth > 0 then
-                            local frac = tHum.Health / tHum.MaxHealth
-                            if frac < (RJR.TargetLowestHP or 1) then
-                                RJR.TargetLowestHP = frac
-                            end
-                        end
-                        if myHRP and not FleeActive and (tRoot.Position - myHRP.Position).Magnitude <= 180 then
-                            RJR.TargetEngagedAt = RJR.TargetEngagedAt or nowTick
-                        end
-                    elseif reason == "unstreamed" and trackPos then
-                        -- Yêu cầu Roblox stream sớm đảo xa và tự bỏ mục tiêu nếu tới sát 2s vẫn là bóng ma rỗng
-                        RJR.UnstreamedLockAt = RJR.UnstreamedLockAt or nowTick
-                        if (nowTick - RJR.StreamReqAt) >= 1.2 then
-                            RJR.StreamReqAt = nowTick
-                            task.spawn(function()
-                                pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, trackPos, 2)
-                            end)
-                        end
-                        if myHRP and (trackPos - myHRP.Position).Magnitude <= 160 then
-                            RJR.UnstreamedNearAt = RJR.UnstreamedNearAt or nowTick
-                        else
-                            RJR.UnstreamedNearAt = nil
-                        end
-                        if (RJR.UnstreamedNearAt and (nowTick - RJR.UnstreamedNearAt) >= 2.0)
-                            or ((nowTick - RJR.UnstreamedLockAt) >= 18.0) then
-                            MarkTempSkip(CurrentTarget, 25)
-                            ResetTarget()
-                        end
-                    end
+                    CurrentTargetRoot = CurrentTarget.Character
+                        and CurrentTarget.Character:FindFirstChild("HumanoidRootPart")
                 elseif inFleeProtected and not gone and not IsTempSkipped(CurrentTarget)
                     and (reason == "missing_parts" or reason == "no_character" or reason == "too_far" or reason == "no_local_hrp") then
                     -- Giữ mục tiêu khi ở độ cao 1500+ studs / vùng Gravity khiến StreamingEnabled tạm ẩn HRP của địch dưới đất
@@ -7182,20 +6847,11 @@ task.spawn(function()
                 end
             end
 
-            if not inFleeProtected and CurrentTarget and TargetLockStart > 0 then
-                local tHum = GetHumanoid(CurrentTarget)
-                local curHPFrac = (tHum and tHum.MaxHealth > 0) and (tHum.Health / tHum.MaxHealth) or 1
-                local baseLock = tonumber(Settings.LockTime) or 45
-                -- Thêm 15s dứt điểm nếu địch đã yếu máu (< 35%), nhưng tự skip sớm sau 18s giao tranh nếu không kéo nổi 12% máu (runner/bug PvP)
-                local effectiveLock = curHPFrac < 0.35 and (baseLock + 15) or baseLock
-                local staleRunner = RJR.TargetEngagedAt
-                    and (nowTick - RJR.TargetEngagedAt) >= 18
-                    and (RJR.TargetLowestHP or 1) >= 0.88
-                if staleRunner or (nowTick - TargetLockStart >= effectiveLock) then
-                    MarkTempSkip(CurrentTarget, 35)
-                    ResetTarget()
-                    TargetInvalidSince = nil
-                end
+            if not inFleeProtected and CurrentTarget and TargetLockStart > 0
+                and nowTick - TargetLockStart >= (tonumber(Settings.LockTime) or 90) then
+                MarkTempSkip(CurrentTarget, 30)
+                ResetTarget()
+                TargetInvalidSince = nil
             end
 
             if not CurrentTarget and not Stay.Armed and not FleeActive then
