@@ -23,6 +23,7 @@ local Net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
 task.spawn(function()
     task.wait(math.random(6, 7))
     for _, keyCode in ipairs({Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four}) do
+        if GravityState and not GravityState.ScriptAlive then break end
         pcall(function() VirtualInputManager:SendKeyEvent(true, keyCode, false, game) end)
         task.wait(0.08)
         pcall(function() VirtualInputManager:SendKeyEvent(false, keyCode, false, game) end)
@@ -35,6 +36,9 @@ end)
 local GetCombatStatus -- assigned below; shared with Gravity TP recovery
 local AutoBountyArmed -- forward-declared for Gravity TP recovery callbacks
 local GravityState = {
+    ScriptAlive = true,
+    Conns = {},
+    CleanupFns = {},
     TP_DISTANCE = 2000,
     TP_RECOVERY_DISTANCE = 1000, -- reset recovery only if still farther than 1000 studs
     TP_ABOVE_STUDS = 700,
@@ -55,6 +59,19 @@ local GravityState = {
     NextTeleportAttemptAt = 0,
     GTP = {}
 }
+
+function GravityState.Track(conn)
+    if conn then
+        GravityState.Conns[#GravityState.Conns + 1] = conn
+    end
+    return conn
+end
+
+function GravityState.OnShutdown(fn)
+    if type(fn) == "function" then
+        GravityState.CleanupFns[#GravityState.CleanupFns + 1] = fn
+    end
+end
 
 -- [CHANGED] Read SetCooldown and invoke the Gravity RemoteFunction.
 do
@@ -338,7 +355,7 @@ do
         if not GravityState.GravityFEnabled then return end
         local function aborted()
             local ok, result = pcall(shouldAbort)
-            return not ok or result == true or not GravityState.GravityFEnabled
+            return not GravityState.ScriptAlive or not ok or result == true or not GravityState.GravityFEnabled
         end
         local function waitUntilReady()
             while true do
@@ -525,6 +542,7 @@ local Settings = {
     WebhookUrl = "",
     HideWebhookUsername = false,
     Language = LangVietnamese and "Tiếng Việt" or "English",
+    UI_Scale = 100,
     SelectTeam = "Pirates",
     MaxStaySeconds = 360,
     ConfigVersion = 2
@@ -592,7 +610,7 @@ GravityState.RefreshTeamDelay = function()
 end
 GravityState.GravityFTeamReadyAt = 0
 pcall(function()
-    LocalPlayer:GetPropertyChangedSignal("Team"):Connect(GravityState.RefreshTeamDelay)
+    GravityState.Track(LocalPlayer:GetPropertyChangedSignal("Team"):Connect(GravityState.RefreshTeamDelay))
 end)
 
 local TeamConfigReady = false
@@ -608,14 +626,15 @@ end
 do
     task.spawn(function()
         local configWait = tick() + 30
-        while not TeamConfigReady and tick() < configWait do
+        while GravityState.ScriptAlive and not TeamConfigReady and tick() < configWait do
             task.wait(0.05)
         end
+        if not GravityState.ScriptAlive then return end
         TeamConfigReady = true
 
         local deadline = tick() + 20
         local nextTry = 0
-        while tick() < deadline do
+        while GravityState.ScriptAlive and tick() < deadline do
             local team = LocalPlayer.Team
             if team and team.Name == Settings.SelectTeam then break end
             if tick() >= nextTry then
@@ -800,9 +819,9 @@ local WeaponLockUntil = 0
 -- server-entry fallback only while the player has not joined a team yet.
 local HoldWeaponReadyAt = tick() + (LocalPlayer.Team and 3 or 5)
 pcall(function()
-    LocalPlayer:GetPropertyChangedSignal("Team"):Connect(function()
+    GravityState.Track(LocalPlayer:GetPropertyChangedSignal("Team"):Connect(function()
         HoldWeaponReadyAt = tick() + 3
-    end)
+    end))
 end)
 local SkillLoopThread = nil
 
@@ -823,10 +842,11 @@ pcall(function()
         conn:Disable()
     end
 end)
-LocalPlayer.Idled:Connect(function()
+GravityState.Track(LocalPlayer.Idled:Connect(function()
+    if not GravityState.ScriptAlive then return end
     VirtualUser:CaptureController()
     VirtualUser:ClickButton2(Vector2.new())
-end)
+end))
 
 local function GetHRP(plr)
     plr = plr or LocalPlayer
@@ -1245,14 +1265,14 @@ local function InstallAimHooks()
     if SafeCall(InstallMouseModuleHook) then return end
     task.spawn(function()
         local deadline = tick() + 10
-        while tick() < deadline do
+        while GravityState.ScriptAlive and tick() < deadline do
             if InstallMouseModuleHook() then return end
             task.wait(0.5)
         end
     end)
 end
 
-RunService.RenderStepped:Connect(UpdateAimTarget)
+GravityState.Track(RunService.RenderStepped:Connect(UpdateAimTarget))
 
 
 local RJR = {
@@ -1413,7 +1433,7 @@ function RJR:ApplyWaterWalk(on)
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         SafeCall(RJR.ApplyWaterWalk, RJR, Settings.WaterWalk)
         task.wait(0.2)
     end
@@ -2005,7 +2025,7 @@ local function FormatRewardInteger(value)
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.5)
         if not RewardLockTriggered and AutoBountyArmed and Settings.LockAtReward == true then
             local currentReward = GetMyBounty()
@@ -2041,7 +2061,7 @@ task.spawn(function()
                 -- Require the HUD/attributes to report fully out of combat for
                 -- a short stable window so a transient UI flicker cannot trigger a kick.
                 local safeSince = nil
-                while true do
+                while GravityState.ScriptAlive do
                     task.wait(0.2)
                     local status = GetCombatStatus()
                     if status == "NotInCombat" then
@@ -2164,8 +2184,8 @@ local function GetEarnedBounty()
 end
 
 if CommE and CommE:IsA("RemoteEvent") then
-    CommE.OnClientEvent:Connect(function(action, ...)
-        if action ~= "Notify" then return end
+    GravityState.Track(CommE.OnClientEvent:Connect(function(action, ...)
+        if not GravityState.ScriptAlive or action ~= "Notify" then return end
         local values = {...}
         for index = 1, select("#", ...) do
             local value = values[index]
@@ -2191,7 +2211,7 @@ if CommE and CommE:IsA("RemoteEvent") then
                 end
             end
         end
-    end)
+    end))
 end
 
 pcall(function()
@@ -2390,7 +2410,10 @@ local function SendWebhookSummary(reason)
 end
 
 task.spawn(function()
-    while task.wait(30) do pcall(SaveTotals) end
+    while GravityState.ScriptAlive and task.wait(30) do
+        if not GravityState.ScriptAlive then break end
+        pcall(SaveTotals)
+    end
 end)
 
 HUD.GetRunTime = GetRunTime
@@ -2702,8 +2725,9 @@ local function DoServerHop()
     end
 end
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.2)
+        if not GravityState.ScriptAlive then break end
         if HopPhase == "waiting" then
             local localRoot = GetHRP(LocalPlayer)
             if AutoBountyArmed and localRoot and (localRoot.Position - HauntedEntrance).Magnitude <= 450
@@ -2743,8 +2767,9 @@ do
     end
 
     task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             task.wait(0.5)
+            if not GravityState.ScriptAlive then break end
             if Stay:Reached() then
                 if not Stay.Armed then ArmForcedHop() end
                 if not HopActive() and tick() >= HopCooldownUntil then
@@ -2774,17 +2799,19 @@ do
     end
 
     local function BindDeathHop()
+        if not GravityState.ScriptAlive then return end
         local hum = GetHumanoid(LocalPlayer)
         if not hum or hum == DeathBound then return end
         DeathBound = hum
-        hum.Died:Connect(OnDeath)
+        GravityState.Track(hum.Died:Connect(OnDeath))
     end
 
     BindDeathHop()
 
 task.spawn(function()
     local lastPosition, stalledSince = nil, tick()
-    while task.wait(1) do
+    while GravityState.ScriptAlive and task.wait(1) do
+        if not GravityState.ScriptAlive then break end
         if not AutoBountyArmed then
             lastPosition, stalledSince = nil, tick()
             continue
@@ -2816,33 +2843,34 @@ task.spawn(function()
     end
 end)
 
-LocalPlayer.CharacterAdded:Connect(function()
+GravityState.Track(LocalPlayer.CharacterAdded:Connect(function()
+        if not GravityState.ScriptAlive then return end
         DeathBound = nil
         task.wait(0.2)
         BindDeathHop()
-    end)
+    end))
 
     task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             task.wait(0.5)
-            if GetHumanoid(LocalPlayer) ~= DeathBound then BindDeathHop() end
+            if GravityState.ScriptAlive and GetHumanoid(LocalPlayer) ~= DeathBound then BindDeathHop() end
         end
     end)
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(1)
-        if Settings.AutoEnablePVP then
+        if GravityState.ScriptAlive and Settings.AutoEnablePVP then
             pcall(function() CommF:InvokeServer("EnablePvp") end)
         end
     end
 end)
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(2)
-        if Settings.AutoHaki then
+        if GravityState.ScriptAlive and Settings.AutoHaki then
             local char = LocalPlayer.Character
             if char and not char:FindFirstChild("HasBuso") then
                 pcall(function() CommF:InvokeServer("Buso") end)
@@ -2895,9 +2923,9 @@ local function BindKenDisable()
     if not disable then return end
     KenDisableBound = true
     pcall(function()
-        disable.OnClientEvent:Connect(function()
+        GravityState.Track(disable.OnClientEvent:Connect(function()
             KenLockUntil = os.clock() + KEN_DISABLE_LOCK
-        end)
+        end))
     end)
 end
 
@@ -2945,9 +2973,9 @@ local function KenStep()
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.5)
-        pcall(KenStep)
+        if GravityState.ScriptAlive then pcall(KenStep) end
     end
 end)
 end
@@ -2955,8 +2983,9 @@ end
 StartAutoKenLoop()
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(2)
+        if not GravityState.ScriptAlive then break end
         local team = LocalPlayer.Team
         if not team or team.Name ~= Settings.SelectTeam then
             ApplyTeam(Settings.SelectTeam)
@@ -3044,12 +3073,12 @@ local function V3Step()
 end
 
 task.spawn(function()
-    while not GetHRP(LocalPlayer) do
+    while GravityState.ScriptAlive and not GetHRP(LocalPlayer) do
         task.wait(0.5)
     end
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.5)
-        pcall(V3Step)
+        if GravityState.ScriptAlive then pcall(V3Step) end
     end
 end)
 end
@@ -3059,9 +3088,9 @@ StartV3Loop()
 do
     local nextV4Attempt = 0
     task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             task.wait(0.5)
-            if not Settings.AutoV4 or not AutoBountyArmed or ManualHopRequested or tick() < nextV4Attempt then continue end
+            if not GravityState.ScriptAlive or not Settings.AutoV4 or not AutoBountyArmed or ManualHopRequested or tick() < nextV4Attempt then continue end
             local char = LocalPlayer.Character
             local transformed = char and char:FindFirstChild("RaceTransformed")
             if transformed and transformed.Value == true then nextV4Attempt = tick() + 2; continue end
@@ -3109,9 +3138,9 @@ local function SoruToTarget()
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(1)
-        if Settings.AutoSoru and AutoBountyArmed and not ManualHopRequested then
+        if GravityState.ScriptAlive and Settings.AutoSoru and AutoBountyArmed and not ManualHopRequested then
             SafeCall(SoruToTarget)
         end
     end
@@ -3187,8 +3216,13 @@ do
         FinishFleeAtSky(skyPos)
     end
     task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             task.wait(0.1)
+            if not GravityState.ScriptAlive then
+                if FleeActive then StopFleeFly() end
+                ClearFleeState()
+                break
+            end
             if ManualHopRequested or not Settings.AutoFlee or not AutoBountyArmed or Settings.InfRange then
                 if FleeActive then StopFleeFly() end
                 ClearFleeState()
@@ -3456,18 +3490,20 @@ end
 local function StartSkillLoop()
     if SkillLoopThread then return end
     SkillLoopThread = task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             if AutoBountyArmed and not ManualHopRequested then
                 SafeCall(AutoSkillStep)
             end
             task.wait(0.1)
         end
+        SkillLoopThread = nil
     end)
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.5)
+        if not GravityState.ScriptAlive then break end
         if GravityState.GravityFEnabled then
             Settings.HoldWeapon = "Blox Fruit"
         end
@@ -3510,7 +3546,7 @@ task.spawn(function()
     for _, folder in ipairs(folders) do
         if folder then
             for _, child in ipairs(folder:GetChildren()) do checkChild(child) end
-            folder.ChildAdded:Connect(checkChild)
+            GravityState.Track(folder.ChildAdded:Connect(checkChild))
         end
     end
 end)
@@ -3595,7 +3631,7 @@ local function PerformFastAttack()
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         if not Settings.FastAttack then
             task.wait(0.2)
             continue
@@ -3643,9 +3679,9 @@ local function GetMaxCombo(tool)
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.1)
-        if not Settings.FruitM1 then continue end
+        if not GravityState.ScriptAlive or not Settings.FruitM1 then continue end
         local fruit = GetPlayerFruit()
         local remote = fruit and fruit:FindFirstChild("LeftClickRemote")
         if not remote then continue end
@@ -3675,9 +3711,9 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.1)
-        if not Settings.VoidFruitM1 then continue end
+        if not GravityState.ScriptAlive or not Settings.VoidFruitM1 then continue end
         local fruit = GetPlayerFruit()
         local remote = fruit and fruit:FindFirstChild("LeftClickRemote")
         if not remote then continue end
@@ -3747,13 +3783,13 @@ local function FireDragonShot(pos, hit)
 end
 
 task.spawn(function()
-    while not Dragon.Ready do
+    while GravityState.ScriptAlive and not Dragon.Ready do
         InitDragon()
         task.wait(1)
     end
-    while true do
+    while GravityState.ScriptAlive do
         task.wait()
-        if ManualHopRequested or not Settings.Dragonstorm or IsWeaponLocked() then continue end
+        if not GravityState.ScriptAlive or ManualHopRequested or not Settings.Dragonstorm or IsWeaponLocked() then continue end
         local char = LocalPlayer.Character
         local tool = char and char:FindFirstChildOfClass("Tool")
         if not tool or tool.Name ~= "Dragonstorm" then continue end
@@ -4615,9 +4651,15 @@ end)
             title.Text = T("PLAYERS") .. " (" .. count .. ")"
         end
 
+        GravityState.OnShutdown(function()
+            pcall(release)
+            if DHZ then pcall(DHZ.Destroy) end
+            if gui and gui.Parent then pcall(function() gui:Destroy() end) end
+        end)
+
         task.spawn(function()
-            while gui.Parent do
-                gui.Enabled = AutoBountyArmed and Settings.InfRange == true
+            while GravityState.ScriptAlive and gui.Parent do
+                gui.Enabled = GravityState.ScriptAlive and AutoBountyArmed and Settings.InfRange == true
                 if gui.Enabled then
                     local success, err = pcall(update)
                     if not success then warn("[SylPhin Inf Range] " .. tostring(err)) end
@@ -4628,9 +4670,9 @@ end)
     end
 
     task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             task.wait(0.1)
-            if ready() and hasEnemy then
+            if GravityState.ScriptAlive and ready() and hasEnemy then
                 local success, err = pcall(cycle)
                 release()
                 if DHZ then DHZ.Stop() end
@@ -4644,8 +4686,9 @@ end)
 end)()
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.1)
+        if not GravityState.ScriptAlive then break end
         local loopOk = pcall(function()
         if ManualHopRequested then
             if ChaseActive then StopChase() end
@@ -4725,7 +4768,8 @@ task.spawn(function()
     end
 end)
 
-LocalPlayer.CharacterAdded:Connect(function()
+GravityState.Track(LocalPlayer.CharacterAdded:Connect(function()
+    if not GravityState.ScriptAlive then return end
     GravityState.LastFSequenceTarget = nil
     GravityState.LastInstantTPAt = 0
     task.wait(0.2)
@@ -4748,12 +4792,13 @@ LocalPlayer.CharacterAdded:Connect(function()
         TargetLockStart = tick()
         HopCooldownUntil = tick() + HOP_LANDING_GRACE
     end
-end)
+end))
 
 local function StartAntiSit()
 local AntiSitBound = nil
 
 local function UnsitNow()
+    if not GravityState.ScriptAlive then return false end
     local hum = GetHumanoid(LocalPlayer)
     if not hum or not hum.Sit then return false end
     pcall(function() hum.Sit = false end)
@@ -4762,28 +4807,31 @@ local function UnsitNow()
 end
 
 local function BindAntiSit()
+    if not GravityState.ScriptAlive then return end
     local hum = GetHumanoid(LocalPlayer)
     if not hum or hum == AntiSitBound then return end
     AntiSitBound = hum
-    hum:GetPropertyChangedSignal("Sit"):Connect(function()
-        if hum.Sit then UnsitNow() end
-    end)
-    hum.StateChanged:Connect(function(_, newState)
-        if newState == Enum.HumanoidStateType.Seated then UnsitNow() end
-    end)
+    GravityState.Track(hum:GetPropertyChangedSignal("Sit"):Connect(function()
+        if GravityState.ScriptAlive and hum.Sit then UnsitNow() end
+    end))
+    GravityState.Track(hum.StateChanged:Connect(function(_, newState)
+        if GravityState.ScriptAlive and newState == Enum.HumanoidStateType.Seated then UnsitNow() end
+    end))
 end
 
 BindAntiSit()
 
-LocalPlayer.CharacterAdded:Connect(function()
+GravityState.Track(LocalPlayer.CharacterAdded:Connect(function()
+    if not GravityState.ScriptAlive then return end
     AntiSitBound = nil
     task.wait(0.2)
     BindAntiSit()
-end)
+end))
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.25)
+        if not GravityState.ScriptAlive then break end
         if GetHumanoid(LocalPlayer) ~= AntiSitBound then BindAntiSit() end
         UnsitNow()
     end
@@ -4825,23 +4873,23 @@ do
     SweepLava(ReplicatedStorage)
 
     pcall(function()
-        Workspace.DescendantAdded:Connect(CheckAndDestroyLava)
-        ReplicatedStorage.DescendantAdded:Connect(CheckAndDestroyLava)
+        GravityState.Track(Workspace.DescendantAdded:Connect(CheckAndDestroyLava))
+        GravityState.Track(ReplicatedStorage.DescendantAdded:Connect(CheckAndDestroyLava))
     end)
 
     task.spawn(function()
-        while true do
+        while GravityState.ScriptAlive do
             task.wait(Settings.FPSBoost and 60 or 10)
-            SweepLava(Workspace)
+            if GravityState.ScriptAlive then SweepLava(Workspace) end
         end
     end)
 end
 
-Players.PlayerRemoving:Connect(function(plr)
+GravityState.Track(Players.PlayerRemoving:Connect(function(plr)
     if plr == CurrentTarget then
         ResetTarget()
     end
-end)
+end))
 
 local ESPObjects = {}
 
@@ -4978,8 +5026,9 @@ local function UpdateESPText(p, bill, hum, hrp, myHRP)
 end
 
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.1)
+        if not GravityState.ScriptAlive then break end
         if Settings.ESP then
             local myHRP = GetHRP(LocalPlayer)
             for _, p in ipairs(Players:GetPlayers()) do
@@ -5003,9 +5052,9 @@ task.spawn(function()
     end
 end)
 
-Players.PlayerRemoving:Connect(function(p)
+GravityState.Track(Players.PlayerRemoving:Connect(function(p)
     RemoveESP(p)
-end)
+end))
 
 local DEFAULT_SKILL_HOLD = 0.1
 
@@ -5235,9 +5284,9 @@ end
 
 -- ═══════════════════════════════════════════════════════════════
 task.spawn(function()
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(1)
-        if not ConfigLoading then
+        if GravityState.ScriptAlive and not ConfigLoading then
             local ok, snapshot = pcall(function() return HttpService:JSONEncode(Settings) end)
             if ok and snapshot and snapshot ~= getgenv().SylPhinLastSavedSnapshot then
                 SaveConfig(true)
@@ -5295,6 +5344,84 @@ local function ResolveBridgeFlag(flag)
     end
     return flag
 end
+function GravityState.Shutdown()
+    if not GravityState.ScriptAlive then return end
+    if not ConfigLoading and SaveConfig then
+        pcall(SaveConfig, true)
+    end
+    ConfigLoading = true
+    GravityState.ScriptAlive = false
+
+    AutoBountyArmed = false
+    GravityState.GravityFEnabled = false
+    GravityState.TeleportAttemptBusy = false
+    GravityState.TeleportRecoveryInProgress = false
+    GravityState.FSequenceRunning = false
+    FleeActive = false
+    ManualHopRequested = false
+    DeathHopRequested = false
+    HopPhase = "idle"
+    Stay.Armed = false
+
+    Settings.AutoBounty = false
+    Settings.FastAttack = false
+    Settings.FruitM1 = false
+    Settings.VoidFruitM1 = false
+    Settings.Dragonstorm = false
+    Settings.InfRange = false
+    Settings.AutoHaki = false
+    Settings.AutoKen = false
+    Settings.AutoV3 = false
+    Settings.AutoV4 = false
+    Settings.AutoSoru = false
+    Settings.AutoEnablePVP = false
+    Settings.AutoFlee = false
+    Settings.ESP = false
+
+    for _, fn in ipairs(GravityState.CleanupFns) do
+        pcall(fn)
+    end
+    table.clear(GravityState.CleanupFns)
+
+    for _, conn in ipairs(GravityState.Conns) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(GravityState.Conns)
+
+    pcall(StopChase)
+    pcall(ResetTarget)
+    pcall(StopTween)
+    pcall(NoclipStop)
+    pcall(SetCollide)
+    pcall(FlyStop)
+    pcall(ClearFlightComponents)
+    if LocalPlayer.Character then
+        pcall(SetCharNoclip, LocalPlayer.Character, false)
+    end
+    local hum = GetHumanoid(LocalPlayer)
+    if hum then
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+    end
+    pcall(RJR.ApplyWaterWalk, RJR, false)
+    if Stay.Performance then
+        pcall(Stay.Performance.SetEnabled, Stay.Performance, false)
+    end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        pcall(RemoveESP, plr)
+    end
+    Aim.Part, Aim.Pos, Aim.Position = nil, nil, nil
+
+    _G.RJR_HUB_autobounty_Loaded = nil
+    local env = getgenv and getgenv()
+    if type(env) == "table" then
+        env.AutoBountyMainLoaded = nil
+        env.AutoBountyMainReady = nil
+        env.AutoBountyResume = nil
+        env.SylPhinBridge = nil
+        env.SylPhinUI = nil
+    end
+end
+
 function SylPhinBridge.Get(flag)
     if flag == "GravityF" then return GravityState.GravityFEnabled end
     if flag == "HoldWeapon" and GravityState.GravityFEnabled then return "Blox Fruit" end
@@ -5302,6 +5429,7 @@ function SylPhinBridge.Get(flag)
     if subkey then return Settings.Hold[weapon] and Settings.Hold[weapon][subkey] end
     if weapon then return Settings.V4Only[weapon] end
     if key == "Language" then return LangMap.Normalize(Settings.Language) or "English" end
+    if key == "UI_Scale" then return math.clamp(tonumber(Settings.UI_Scale) or 100, 50, 130) end
     if key == "Theme" then return Settings.Theme or "Abyss" end
     if key == "UI_Island" or key == "UI_IslandAuto" or key == "UI_Anim" or key == "UI_Orb" then
         if Settings[key] == nil then return true end
@@ -5427,6 +5555,11 @@ function SylPhinBridge.Set(flag, value)
         else
             Settings.InfRangeMode = value
         end
+    elseif flag == "UI_Scale" then
+        Settings.UI_Scale = math.clamp(math.floor(tonumber(value) or 100), 50, 130)
+        local env = getgenv and getgenv()
+        local ui = type(env) == "table" and env.SylPhinUI or nil
+        if ui and type(ui.SetScale) == "function" then pcall(ui.SetScale, Settings.UI_Scale) end
     elseif flag == "Language" then
         local normalized = LangMap.Normalize(value) or "English"
         Settings.Language = normalized
@@ -5493,7 +5626,10 @@ function SylPhinBridge.Set(flag, value)
 end
 function SylPhinBridge.Action(name)
     local ui = getgenv().SylPhinUI
-    if name == "ManualHop" then
+    if name == "ShutdownScript" then
+        GravityState.Shutdown()
+        return
+    elseif name == "ManualHop" then
         -- Take over any current hop phase and pause combat automation immediately.
         ManualHopRequested = true
         DeathHopRequested = false -- unlike death-hop, manual hop must respect combat risk
@@ -5539,6 +5675,7 @@ RefreshSylPhinUI = function()
     local ui = getgenv().SylPhinUI
     if not ui or type(ui.Elements) ~= "table" then return end
     if type(ui.SetLanguage) == "function" then pcall(ui.SetLanguage, SylPhinBridge.Get("Language")) end
+    if type(ui.SetScale) == "function" then pcall(ui.SetScale, SylPhinBridge.Get("UI_Scale")) end
     for flag, element in pairs(ui.Elements) do
         if element and type(element.Set) == "function" then
             local value = SylPhinBridge.Get(flag)
@@ -5551,8 +5688,9 @@ getgenv().SylPhinBridge = SylPhinBridge
 
 task.spawn(function()
     local lastRosterUpdate = 0
-    while true do
+    while GravityState.ScriptAlive do
         task.wait(0.15)
+        if not GravityState.ScriptAlive then break end
         local ui = getgenv().SylPhinUI
         if ui then
             local state, status = "Idle", T("Auto Bounty off")
@@ -5671,7 +5809,7 @@ pcall(function()
 
 local genv = (getgenv and getgenv()) or _G
 if type(genv.SylPhinUI) == "table" and type(genv.SylPhinUI.Destroy) == "function" then
-    pcall(genv.SylPhinUI.Destroy)
+    pcall(genv.SylPhinUI.Destroy, true)
 end
 
 -- SylPhinUI library (embedded so the menu always matches this build)
@@ -5779,10 +5917,10 @@ local BuiltinWords = {
 	None = "Không có",
 	["Search..."] = "Tìm kiếm...",
 	["No options"] = "Không có lựa chọn",
-	["Close SylPhin?"] = "Đóng SylPhin?",
-	["Every running feature will stop."] = "Mọi tính năng đang chạy sẽ dừng lại.",
+	["Close SylPhin?"] = "Tắt toàn bộ Script?",
+	["Every running feature will stop."] = "Mọi tính năng đang chạy và toàn bộ script sẽ dừng hẳn.",
 	Cancel = "Hủy",
-	Close = "Đóng",
+	Close = "Tắt hết",
 	["Auto save"] = "Tự động lưu",
 	["Click to bind"] = "Bấm để gán phím",
 	enabled = "đang bật",
@@ -7952,6 +8090,7 @@ function SylPhinUI.CreateWindow(first, second)
 		ToastOrder = 0,
 		Pages = {},
 		Scale = 1,
+		UserScale = math.clamp((tonumber(opts.UserScale) or 100) / 100, 0.5, 1.3),
 		SingleColumn = false,
 		Maximized = false,
 		ActiveCount = 0,
@@ -7965,6 +8104,7 @@ function SylPhinUI.CreateWindow(first, second)
 		return connection
 	end
 	S.Connect = Connect
+	win.Connect = Connect
 
 	S.BeginDrag = function(input, move, finish)
 		S.Drag = {
@@ -7974,6 +8114,7 @@ function SylPhinUI.CreateWindow(first, second)
 			End = finish,
 		}
 	end
+	win.BeginDrag = S.BeginDrag
 
 	-- Device / lite-mode persistence
 	local devicePath = folder .. "/Device.json"
@@ -9204,10 +9345,16 @@ function SylPhinUI.CreateWindow(first, second)
 
 	local function ApplyDevice()
 		local mobile = win.Device == "Mobile"
-		local base = mobile and Vector2.new(700, 420) or S.BaseSize
+		local base = mobile and Vector2.new(740, 430) or S.BaseSize
 		local viewport = Viewport()
-		local fit = math.min(viewport.X * 0.94 / base.X, viewport.Y * 0.9 / base.Y)
-		S.Scale = math.clamp(fit, 0.45, 1)
+		local userMult = math.clamp(tonumber(S.UserScale) or 1, 0.5, 1.3)
+		local fit
+		if mobile then
+			fit = math.clamp(math.min(viewport.X * 0.56 / base.X, viewport.Y * 0.60 / base.Y), 0.30, 0.56)
+		else
+			fit = math.clamp(math.min(viewport.X * 0.94 / base.X, viewport.Y * 0.90 / base.Y), 0.45, 1)
+		end
+		S.Scale = math.clamp(fit * userMult, 0.25, 1.3)
 		S.CurrentBase = base
 		if not S.Maximized then
 			main.Size = UDim2.fromOffset(base.X, base.Y)
@@ -9217,8 +9364,9 @@ function SylPhinUI.CreateWindow(first, second)
 		else
 			uiScale.Scale = S.Scale
 		end
-		floatingScale.Scale = mobile and 0.9 or 1
-		toastScale.Scale = mobile and 0.85 or 1
+		local auxMult = math.clamp(userMult, 0.65, 1.25)
+		floatingScale.Scale = (mobile and 0.70 or 1) * auxMult
+		toastScale.Scale = (mobile and 0.72 or 1) * auxMult
 		keyChip.Visible = not mobile
 		searchFrame.Size = UDim2.fromOffset(mobile and 170 or 220, 32)
 		local single = mobile or base.X < 640
@@ -9232,6 +9380,11 @@ function SylPhinUI.CreateWindow(first, second)
 			Rebalance(S, S.CurrentPage)
 		end
 	end
+
+	win.SetUserScale = Bind(win, function(percent)
+		S.UserScale = math.clamp((tonumber(percent) or 100) / 100, 0.5, 1.3)
+		ApplyDevice()
+	end)
 
 	local function SaveDevice()
 		pcall(function()
@@ -9652,7 +9805,7 @@ function SylPhinUI.CreateWindow(first, second)
 	--------------------------------------------------------------------------
 	-- Destroy (releases every tracked connection)
 	--------------------------------------------------------------------------
-	win.Destroy = Bind(win, function()
+	win.Destroy = Bind(win, function(skipCallback)
 		if win.Destroyed then
 			return
 		end
@@ -9681,6 +9834,9 @@ function SylPhinUI.CreateWindow(first, second)
 		pcall(function()
 			gui:Destroy()
 		end)
+		if skipCallback ~= true and type(opts.OnDestroy) == "function" then
+			pcall(opts.OnDestroy)
+		end
 	end)
 
 	--------------------------------------------------------------------------
@@ -9948,15 +10104,17 @@ local VI_DICTIONARY = {
     ["Violet"] = "Tím (Violet)",
     ["Ember"] = "Cam Đỏ (Ember)",
     ["Ocean"] = "Đại Dương (Ocean)",
+    ["UI Scale (%)"] = "Kích thước menu (%)",
+    ["Resize the menu, floating button and island"] = "Thu nhỏ hoặc phóng to menu, nút nổi và Dynamic Island",
     ["Dynamic island"] = "Thanh trạng thái Dynamic Island",
-    ["Status pill at the top of the screen"] = "Thanh trạng thái nhỏ gọn ở đầu màn hình",
+    ["Status pill at the top of the screen"] = "Thanh trạng thái nhỏ gọn (kéo đi mọi nơi trên màn hình)",
     ["Island toasts"] = "Thông báo trên Dynamic Island",
     ["Pop status changes on the island"] = "Hiện nhanh thay đổi trạng thái trên thanh Island",
     ["Animations"] = "Hiệu ứng chuyển động",
     ["Off = instant, max fps"] = "Tắt = phản hồi tức thì, tối ưu FPS",
     ["Floating button"] = "Nút nổi bật/tắt menu",
     ["Keep the toggle button visible while the menu is open"] = "Luôn hiện nút SylPhin Bounty - FPS khi menu đang mở",
-    ["Left Ctrl hides / shows the menu. Click the island to expand it."] = "Nhấn Left Ctrl để ẩn / hiện menu. Bấm vào thanh Island để mở rộng.",
+    ["Left Ctrl hides / shows the menu. Drag the island anywhere, or tap it to expand."] = "Nhấn Left Ctrl để ẩn / hiện menu. Kéo thanh Island đi mọi nơi, hoặc chạm để mở rộng.",
 
     ["CONFIG MANAGEMENT"] = "QUẢN LÝ CẤU HÌNH",
     ["Config Management"] = "Quản Lý Cấu Hình",
@@ -10094,6 +10252,7 @@ local REASON_LABELS = {
 -- WINDOW
 ----------------------------------------------------------------------
 local currentLang = normalizeLang(Get("Language"))
+local initialScale = math.clamp(tonumber(Get("UI_Scale")) or 100, 50, 130)
 local themeName = tostring(Get("Theme") or "Violet")
 if not Library.Themes[themeName] then themeName = "Violet" end
 
@@ -10112,6 +10271,7 @@ Window = Library.CreateWindow({
     ConfigFolder = "AutoBountyMain",
     Theme = themeName,
     Language = currentLang,
+    UserScale = initialScale,
     Dictionary = VI_DICTIONARY,
     ToggleKey = Enum.KeyCode.LeftControl,
     Device = MOBILE and "Mobile" or "PC",
@@ -10124,6 +10284,10 @@ Window = Library.CreateWindow({
         local normalized = normalizeLang(nextLang)
         if UI.SetLanguage then UI.SetLanguage(normalized, true) end
         Set("Language", normalized)
+    end,
+    OnDestroy = function()
+        if genv.SylPhinUI == UI then genv.SylPhinUI = nil end
+        Action("ShutdownScript")
     end,
 })
 local Theme = Library.Theme
@@ -10589,8 +10753,13 @@ do
         Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.fromOffset(W1, H1 + 40), ZIndex = 30,
     })
     local scale = Instance.new("UIScale")
-    scale.Scale = MOBILE and 0.75 or 1
+    local function applyIslandScale(percent)
+        local mult = math.clamp((tonumber(percent) or 100) / 100, 0.5, 1.3)
+        scale.Scale = (MOBILE and 0.62 or 1) * math.clamp(mult, 0.65, 1.25)
+    end
+    applyIslandScale(initialScale)
     scale.Parent = holder
+    Island.SetUserScale = applyIslandScale
     local pill = Instance.new("TextButton")
     pill.Name = "Pill"
     pill.AutoButtonColor = false
@@ -10677,7 +10846,43 @@ do
             task.delay(0.2, function() if not expanded then detail.Visible = false end end)
         end
     end
-    pill.Activated:Connect(function() setExpanded(not expanded) end)
+    local function hitInsideChildButton(btn, pos)
+        if not expanded or not btn or not btn.Visible then return false end
+        local bPos, bSize = btn.AbsolutePosition, btn.AbsoluteSize
+        return pos.X >= bPos.X and pos.X <= bPos.X + bSize.X and pos.Y >= bPos.Y and pos.Y <= bPos.Y + bSize.Y
+    end
+
+    Window.Connect(pill.InputBegan, function(input)
+        local kind = input.UserInputType
+        if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
+        local pos = input.Position
+        if hitInsideChildButton(toggleButton, pos) or hitInsideChildButton(openMenuButton, pos) then
+            return
+        end
+        local start, origin, dragged = pos, holder.Position, false
+        Window.BeginDrag(input, function(moved)
+            local delta = moved.Position - start
+            if not dragged and delta.Magnitude < 6 then
+                return
+            end
+            dragged = true
+            local guiSize = Window.Gui and Window.Gui.AbsoluteSize or Vector2.zero
+            if guiSize.X <= 0 or guiSize.Y <= 0 then
+                local cam = workspace.CurrentCamera
+                guiSize = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            end
+            local rawX = origin.X.Scale * guiSize.X + origin.X.Offset + delta.X
+            local rawY = origin.Y.Scale * guiSize.Y + origin.Y.Offset + delta.Y
+            local halfVis = math.max(36, (W0 * scale.Scale) * 0.35)
+            local clampedX = math.clamp(rawX, halfVis, math.max(halfVis, guiSize.X - halfVis))
+            local clampedY = math.clamp(rawY, -32, math.max(0, guiSize.Y - 28))
+            holder.Position = UDim2.fromOffset(clampedX, clampedY)
+        end, function()
+            if not dragged then
+                setExpanded(not expanded)
+            end
+        end)
+    end)
 
     function Island.Flash(text, duration)
         if not holder.Visible then return end
@@ -10755,6 +10960,26 @@ do
         value = tostring(value or "")
         return Library.Themes[value] and value or "Violet"
     end)
+    do
+        local scaleSlider = section:AddSlider({
+            Name = "UI Scale (%)",
+            Desc = "Resize the menu, floating button and island",
+            Min = 50,
+            Max = 130,
+            Step = 5,
+            Suffix = "%",
+            Default = initialScale,
+            Callback = function(value)
+                if Window and Window.SetUserScale then Window.SetUserScale(value) end
+                if Island and Island.SetUserScale then Island.SetUserScale(value) end
+                SetDebounced("UI_Scale", value)
+            end,
+        })
+        Register("UI_Scale", scaleSlider, function(value)
+            if Window and Window.SetUserScale then Window.SetUserScale(value) end
+            if Island and Island.SetUserScale then Island.SetUserScale(value) end
+        end)
+    end
     Toggle(section, "UI_Island", "Dynamic island", "Status pill at the top of the screen", false, function(value)
         Island.SetVisible(value == true)
     end)
@@ -10768,7 +10993,7 @@ do
         orbWanted = value == true
         Window.SetOrbVisible(orbWanted or not Window.IsVisible())
     end)
-    section:AddLabel("Left Ctrl hides / shows the menu. Click the island to expand it.")
+    section:AddLabel("Left Ctrl hides / shows the menu. Drag the island anywhere, or tap it to expand.")
 
     local config = SystemTab:AddSection({ Name = "Config Management", Desc = "Per-account settings in AutoBountyMain", Icon = "server" })
     config:AddLabel("All settings are saved automatically after every change.")
@@ -10957,13 +11182,18 @@ function UI.SetLanguage(language, showToast)
 end
 
 function UI.SetOpen(open) pcall(Window.SetVisible, open ~= false) end
+function UI.SetScale(percent)
+    percent = math.clamp(tonumber(percent) or 100, 50, 130)
+    if Window and Window.SetUserScale then pcall(Window.SetUserScale, percent) end
+    if Island and Island.SetUserScale then pcall(Island.SetUserScale, percent) end
+end
 function UI.SetLocked(flag, locked) local e = UI.Elements[flag]; if e and e.SetLocked then e.SetLocked(locked) end end
 function UI.SetTitle(flag, text) local e = UI.Elements[flag]; if e and e.SetTitle then e.SetTitle(text) end end
 function UI.SetMin(flag, n) local e = UI.Elements[flag]; if e and e.SetMin then e.SetMin(n) end end
 function UI.SetTheme() end -- themes are picked at start-up (System > Theme)
 
-function UI.Destroy()
-    pcall(Window.Destroy)
+function UI.Destroy(keepBackend)
+    pcall(Window.Destroy, keepBackend == true)
     if genv.SylPhinUI == UI then genv.SylPhinUI = nil end
 end
 
