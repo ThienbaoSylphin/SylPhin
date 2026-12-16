@@ -2343,6 +2343,59 @@ function SylPhinUI.CreateWindow(first, second)
 	ListLayout(tabList, 5)
 	Padding(tabList, 1, 1, 1, 1)
 
+	-- Sliding selection pill: one frame shared by every tab, moved with a single tween.
+	-- It sits behind the buttons (earlier sibling), the buttons live in their own list frame
+	-- so the UIListLayout never touches the indicator.
+	local TAB_HEIGHT, TAB_GAP, TAB_PAD = 40, 5, 1
+	local tabIndicator = Create("Frame", {
+		Name = "Indicator",
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(TAB_PAD, TAB_PAD),
+		Size = UDim2.new(1, -TAB_PAD * 2, 0, TAB_HEIGHT),
+		Visible = false,
+	}, tabList)
+	Corner(tabIndicator, 10)
+	Stroke(tabIndicator, Theme.Accent, 1, 0.35)
+	local indicatorBar = Create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		BackgroundColor3 = Theme.Accent,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(3, 18),
+	}, tabIndicator)
+	Corner(indicatorBar, 2)
+	Create("UIGradient", {
+		Color = ColorSequence.new(Theme.AccentSoft, Theme.Popup),
+		Transparency = NumberSequence.new(0, 0.15),
+	}, tabIndicator)
+
+	local tabButtons = Create("Frame", {
+		Name = "Buttons",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = AUTO_Y,
+	}, tabList)
+	ListLayout(tabButtons, TAB_GAP)
+	Padding(tabButtons, TAB_PAD, TAB_PAD, TAB_PAD, TAB_PAD)
+
+	local function MoveIndicator(tab, instant)
+		local index = table.find(win.Tabs, tab)
+		if not index then
+			return
+		end
+		local target = UDim2.fromOffset(TAB_PAD, TAB_PAD + (index - 1) * (TAB_HEIGHT + TAB_GAP))
+		if instant or not tabIndicator.Visible then
+			tabIndicator.Visible = true
+			Tween(tabIndicator, { Position = target }, 0, nil, nil, "slide")
+		else
+			Tween(tabIndicator, { Position = target }, 0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, "slide")
+			-- tiny squash on the accent bar for a springy feel (same user action)
+			indicatorBar.Size = UDim2.fromOffset(3, 10)
+			Tween(indicatorBar, { Size = UDim2.fromOffset(3, 18) }, 0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out, "bar")
+		end
+	end
+
 	local footer = Create("Frame", {
 		AnchorPoint = Vector2.new(0, 1),
 		BackgroundColor3 = Theme.Card,
@@ -2902,11 +2955,8 @@ function SylPhinUI.CreateWindow(first, second)
 	end)
 
 	local function PaintTab(tab, selected)
-		Tween(tab.Button, {
-			BackgroundColor3 = Theme.AccentSoft,
-			BackgroundTransparency = selected and 0 or 1,
-		}, 0.2, nil, nil, "bg")
-		Tween(tab.Stroke, { Transparency = selected and 0.35 or 1 }, 0.2, nil, nil, "stroke")
+		-- the background now comes from the sliding indicator; only colours change here
+		Tween(tab.Button, { BackgroundTransparency = 1 }, 0.15, nil, nil, "bg")
 		Tween(tab.Label, { TextColor3 = selected and Theme.Text or Theme.SubText }, 0.2, nil, nil, "text")
 		Tween(tab.Dot, { BackgroundTransparency = selected and 0 or 1 }, 0.2, nil, nil, "dot")
 		tab.PaintIcon(selected and Theme.AccentLight or Theme.SubText)
@@ -3023,6 +3073,7 @@ function SylPhinUI.CreateWindow(first, second)
 		end
 		S.CurrentTab = tab
 		PaintTab(tab, true)
+		MoveIndicator(tab, previous == nil)
 		LayoutContent(tab)
 		local entry = tab.Current
 		if not entry then
@@ -3172,7 +3223,7 @@ function SylPhinUI.CreateWindow(first, second)
 			AutomaticSize = AUTO_X,
 		})
 		tab.CountBadge, tab.CountLabel = countBadge, countLabel
-		button.Parent = tabList
+		button.Parent = tabButtons
 		tab.Button, tab.Stroke, tab.Label, tab.Dot, tab.PaintIcon = button, stroke, label, dot, paintIcon
 
 		tab.SubBar = Create("ScrollingFrame", {
