@@ -5702,6 +5702,7 @@ local SylPhinUI = {
 
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local TextService = game:GetService("TextService")
 local Players = game:GetService("Players")
@@ -8081,21 +8082,17 @@ function SylPhinUI.CreateWindow(first, second)
 		Position = UDim2.fromOffset(16, 16),
 		Size = UDim2.new(1, -32, 0, 44),
 	}, sidebar)
-	local logo = Create("Frame", {
-		BackgroundColor3 = Color3.new(1, 1, 1),
+	local logoAsset = tostring(opts.Logo or "rbxassetid://111969059791523")
+	local logo = Create("ImageLabel", {
+		Name = "Logo",
+		BackgroundColor3 = Theme.Element,
 		BorderSizePixel = 0,
+		Image = logoAsset,
+		ScaleType = Enum.ScaleType.Crop,
 		Size = UDim2.fromOffset(42, 42),
 	}, brand)
 	Corner(logo, 12)
-	Create("UIGradient", { Color = ColorSequence.new(Theme.Accent, Theme.Accent2), Rotation = 45 }, logo)
-	TextLabel(logo, {
-		Text = "S",
-		Font = Fonts.Bold,
-		TextSize = 21,
-		TextColor3 = Color3.new(1, 1, 1),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Size = UDim2.fromScale(1, 1),
-	})
+	Stroke(logo, Theme.Accent, 1, 0.35)
 	TextLabel(brand, {
 		Text = titleText,
 		Font = Fonts.Bold,
@@ -8549,39 +8546,79 @@ function SylPhinUI.CreateWindow(first, second)
 	win.Content = panel
 
 	--------------------------------------------------------------------------
-	-- Floating toggle button (draggable)
+	-- Floating toggle button (draggable rounded box: SylPhin Bounty - FPS)
 	--------------------------------------------------------------------------
+	local floatingLabelPrefix = tostring(opts.FloatingTitle or "SylPhin Bounty")
+	local floatingDashHex = "#" .. Theme.SubText:ToHex()
+	local floatingFpsHex = "#" .. Theme.AccentLight:ToHex()
+	local function FormatFloatingFps(fpsValue)
+		return string.format(
+			'%s <font color="%s">-</font> <font color="%s">%d FPS</font>',
+			EscapeRich(floatingLabelPrefix),
+			floatingDashHex,
+			floatingFpsHex,
+			fpsValue
+		)
+	end
+
 	local floating = Create("TextButton", {
 		Name = "SylPhinToggle",
 		Active = true,
 		AutoButtonColor = false,
 		BackgroundColor3 = Theme.Window,
-		BackgroundTransparency = 0.02,
+		BackgroundTransparency = 0.04,
 		BorderSizePixel = 0,
 		Text = "",
 		Position = UDim2.new(0, 24, 0, 90),
-		Size = UDim2.fromOffset(50, 50),
+		Size = UDim2.fromOffset(0, 40),
+		AutomaticSize = AUTO_X,
 	}, gui)
-	Corner(floating, 14)
-	local floatingStroke = Stroke(floating, Theme.Accent, 1.5, 0.4)
-	local floatingInner = Create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = Color3.new(1, 1, 1),
+	Corner(floating, 11)
+	local floatingStroke = Stroke(floating, Theme.Accent, 1.4, 0.35)
+	Padding(floating, 0, 13, 0, 8)
+	ListLayout(floating, 9, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
+
+	local floatingAvatar = Create("ImageLabel", {
+		Name = "Avatar",
+		BackgroundColor3 = Theme.Element,
 		BorderSizePixel = 0,
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(36, 36),
+		Image = logoAsset,
+		ScaleType = Enum.ScaleType.Crop,
+		Size = UDim2.fromOffset(26, 26),
+		LayoutOrder = 1,
 	}, floating)
-	Corner(floatingInner, 10)
-	Create("UIGradient", { Color = ColorSequence.new(Theme.Accent, Theme.Accent2), Rotation = 45 }, floatingInner)
-	TextLabel(floatingInner, {
-		Text = "S",
+	Corner(floatingAvatar, 7)
+	Stroke(floatingAvatar, Theme.Accent, 1, 0.5)
+
+	local floatingLabel = TextLabel(floating, {
+		Name = "Label",
+		RichText = true,
+		Text = FormatFloatingFps(60),
 		Font = Fonts.Bold,
-		TextSize = 19,
-		TextColor3 = Color3.new(1, 1, 1),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Size = UDim2.fromScale(1, 1),
+		TextSize = 12,
+		TextColor3 = Theme.Text,
+		Size = UDim2.fromOffset(0, 40),
+		AutomaticSize = AUTO_X,
+		LayoutOrder = 2,
 	})
 	local floatingScale = Create("UIScale", { Scale = 1 }, floating)
+
+	do
+		local fpsFrames, fpsClock, lastShownFps = 0, os.clock(), 60
+		Connect(RunService.RenderStepped, function()
+			fpsFrames += 1
+			local now = os.clock()
+			local elapsed = now - fpsClock
+			if elapsed >= 0.5 then
+				local currentFps = math.clamp(math.floor(fpsFrames / elapsed + 0.5), 1, 999)
+				fpsFrames, fpsClock = 0, now
+				if floating.Visible and currentFps ~= lastShownFps then
+					lastShownFps = currentFps
+					floatingLabel.Text = FormatFloatingFps(currentFps)
+				end
+			end
+		end)
+	end
 
 	--------------------------------------------------------------------------
 	-- Toast holder (bottom-right)
@@ -9917,8 +9954,8 @@ local VI_DICTIONARY = {
     ["Pop status changes on the island"] = "Hiện nhanh thay đổi trạng thái trên thanh Island",
     ["Animations"] = "Hiệu ứng chuyển động",
     ["Off = instant, max fps"] = "Tắt = phản hồi tức thì, tối ưu FPS",
-    ["Floating button"] = "Nút nổi mở nhanh (S)",
-    ["The S orb stays visible while the menu is open"] = "Luôn hiện nút chữ S ngay cả khi menu đang mở",
+    ["Floating button"] = "Nút nổi bật/tắt menu",
+    ["Keep the toggle button visible while the menu is open"] = "Luôn hiện nút SylPhin Bounty - FPS khi menu đang mở",
     ["Left Ctrl hides / shows the menu. Click the island to expand it."] = "Nhấn Left Ctrl để ẩn / hiện menu. Bấm vào thanh Island để mở rộng.",
 
     ["CONFIG MANAGEMENT"] = "QUẢN LÝ CẤU HÌNH",
@@ -10070,6 +10107,8 @@ Window = Library.CreateWindow({
     SubTitle = "Auto Bounty",
     Version = "v1.0",
     About = "Auto Bounty",
+    Logo = "rbxassetid://111969059791523",
+    FloatingTitle = "SylPhin Bounty",
     ConfigFolder = "AutoBountyMain",
     Theme = themeName,
     Language = currentLang,
@@ -10725,7 +10764,7 @@ do
     Toggle(section, "UI_Anim", "Animations", "Off = instant, max fps", false, function(value)
         Window.SetLite(value ~= true)
     end)
-    Toggle(section, "UI_Orb", "Floating button", "The S orb stays visible while the menu is open", false, function(value)
+    Toggle(section, "UI_Orb", "Floating button", "Keep the toggle button visible while the menu is open", false, function(value)
         orbWanted = value == true
         Window.SetOrbVisible(orbWanted or not Window.IsVisible())
     end)
