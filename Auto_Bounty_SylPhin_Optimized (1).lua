@@ -1412,24 +1412,12 @@ end
 
 local function IsInFriendlyPvp(plr)
     if not plr then return false end
-    local cache = Stay.FriendlyPvpCache
-    if not cache then
-        cache = setmetatable({}, { __mode = "k" })
-        Stay.FriendlyPvpCache = cache
-    end
-    local char = plr.Character
-    local now = os.clock()
-    local entry = cache[plr]
-    if entry and entry.Char == char and now - entry.At < 1.0 then
-        return entry.Value
-    end
-    local session = (char and char:FindFirstChild("PvpSessionComponent", true))
-        or plr:FindFirstChild("PvpSessionComponent")
-    local pointer = session and session:FindFirstChild("pvpArenaPointer")
+    local session = plr:FindFirstChild("PvpSessionComponent", true)
+        or (plr.Character and plr.Character:FindFirstChild("PvpSessionComponent", true))
+    if not session then return false end
+    local pointer = session:FindFirstChild("pvpArenaPointer")
     -- Any bound arena session is excluded, regardless of team/player count or match phase.
-    local active = pointer ~= nil and pointer.Value ~= nil
-    cache[plr] = { Char = char, At = now, Value = active }
-    return active
+    return pointer ~= nil and pointer.Value ~= nil
 end
 
 local function IsPVPEnabled(plr)
@@ -1493,21 +1481,7 @@ local function GetRaidState(plr)
 end
 
 local function IsPlayerInRaid(plr)
-    if not plr then return false end
-    local cache = Stay.RaidStateCache
-    if not cache then
-        cache = setmetatable({}, { __mode = "k" })
-        Stay.RaidStateCache = cache
-    end
-    local char = plr.Character
-    local now = os.clock()
-    local entry = cache[plr]
-    if entry and entry.Char == char and now - entry.At < 1.0 then
-        return entry.Value
-    end
-    local inRaid = GetRaidState(plr) ~= nil
-    cache[plr] = { Char = char, At = now, Value = inRaid }
-    return inRaid
+    return GetRaidState(plr) ~= nil
 end
 
 local function EvaluateTarget(plr)
@@ -1941,42 +1915,22 @@ local function MoveTo(cf, speed)
     local hum = GetHumanoid(LocalPlayer)
     if not hrp or not hum then return end
     speed = math.max(tonumber(speed) or RJR:Speed(), 1)
-    local rawDist = (cf.Position - hrp.Position).Magnitude
-    cf = RJR:SafeGoal(cf, rawDist > RJR:SnapRange())
-    local distance = (cf.Position - hrp.Position).Magnitude
-
-    if hum:GetState() ~= Enum.HumanoidStateType.Physics then
-        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
-    end
-    NoclipStart()
-
-    -- Close-range PvP: position directly instead of creating/canceling 60-240 Tweens/sec.
-    if distance <= 2.5 then
-        StopTween()
-        TweenTargetPos = cf.Position
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        hrp.AssemblyAngularVelocity = Vector3.zero
-        hrp.CFrame = cf
+    cf = RJR:SafeGoal(cf, (cf.Position - hrp.Position).Magnitude > RJR:SnapRange())
+    if ActiveTween and ActiveTween.PlaybackState == Enum.PlaybackState.Playing
+        and RJR.ActiveTweenSpeed == speed
+        and TweenTargetPos and (cf.Position - TweenTargetPos).Magnitude <= RJR.TweenRefreshDist then
         return
     end
-
-    local now = os.clock()
-    if ActiveTween and ActiveTween.PlaybackState == Enum.PlaybackState.Playing
-        and RJR.ActiveTweenSpeed == speed and TweenTargetPos then
-        local shift = (cf.Position - TweenTargetPos).Magnitude
-        if shift <= RJR.TweenRefreshDist or (shift <= 24 and now - (RJR.LastTweenAt or 0) < 0.045) then
-            return
-        end
-    end
-
     hrp.AssemblyLinearVelocity = Vector3.zero
     hrp.AssemblyAngularVelocity = Vector3.zero
+    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+    local distance = (cf.Position - hrp.Position).Magnitude
     StopTween()
-    local tween = RJR.Tween:Create(hrp, TweenInfo.new(math.max(distance / speed, 0.02), Enum.EasingStyle.Linear), { CFrame = cf })
+    local tween = RJR.Tween:Create(hrp, TweenInfo.new(distance / speed, Enum.EasingStyle.Linear), { CFrame = cf })
     ActiveTween = tween
     TweenTargetPos = cf.Position
     RJR.ActiveTweenSpeed = speed
-    RJR.LastTweenAt = now
+    NoclipStart()
     tween:Play()
 end
 
@@ -4099,20 +4053,8 @@ local function SkillFrameReady(frame)
 end
 
 local function FindSkillHolder(ui, tool)
-    local cache = Stay.SkillHolders
-    if not cache then
-        cache = setmetatable({}, { __mode = "kv" })
-        Stay.SkillHolders = cache
-    end
-    local cached = cache[tool]
-    if cached and cached:IsDescendantOf(ui) then
-        return cached
-    end
-    local holder = ui:FindFirstChild(tool.Name) or ui:FindFirstChild(tool.Name, true)
-    if holder then
-        cache[tool] = holder
-        return holder
-    end
+    local holder = ui:FindFirstChild(tool.Name, true)
+    if holder then return holder end
     local char = LocalPlayer.Character
     local backpack = LocalPlayer:FindFirstChild("Backpack")
     local loose = nil
@@ -4121,7 +4063,6 @@ local function FindSkillHolder(ui, tool)
         local item = (char and char:FindFirstChild(name))
             or (backpack and backpack:FindFirstChild(name))
         if item and item:IsA("Tool") and item.ToolTip == tool.ToolTip then
-            cache[tool] = child
             return child
         end
         if not loose and #name >= 4
@@ -4129,7 +4070,6 @@ local function FindSkillHolder(ui, tool)
             loose = child
         end
     end
-    if loose then cache[tool] = loose end
     return loose
 end
 
