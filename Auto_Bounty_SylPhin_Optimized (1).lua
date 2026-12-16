@@ -111,6 +111,7 @@ local Settings = {
     AutoEnablePVP = true,
     AutoFlee = false,
     AutoFleeHP = 30,
+    AutoFleeRecoverHP = 75,
     ESP = false,
     ESP_AimLine = true,
     ESP_ShowName = true,
@@ -297,6 +298,7 @@ local TempSkipUntil = {} -- Thống nhất chỉ dùng UserId (number) làm key 
 local OffsetAngle = Random:NextNumber(0, math.pi * 2)
 local NextOffsetRefresh = 0
 local FleeActive = false
+local FleeGraceUntil = 0
 local SoruLastTime = 0
 
 local NextTargetSwitch = 0
@@ -3110,9 +3112,11 @@ do
             targetRoot = CurrentTargetRoot
         end
         if not targetRoot or not targetRoot.Parent then
-            StopTween()
-            if not RJR.VEscapeActive then
-                NoclipStop()
+            if tick() >= FleeGraceUntil then
+                StopTween()
+                if not RJR.VEscapeActive then
+                    NoclipStop()
+                end
             end
             AimPredictor:Reset()
             return
@@ -5324,6 +5328,9 @@ do
     local FLEE_GRAVITY_MIN_Y = 5000
     local FleeGravity = false
     local FleeGravityRetry = 0
+    local FleeGravityBackFails = 0
+    local FleeDescending = false
+    local FleeDescentStartedAt = 0
 
     local FLEE_COLOR_WHITE = Color3.new(1, 1, 1)
     local FLEE_CD_EMPTY_A = UDim2.new(0, 0, 1, -1)
@@ -5387,6 +5394,9 @@ do
         FleeReturnPos = nil
         FleeStartY = nil
         FleeGravity = false
+        FleeGravityBackFails = 0
+        FleeDescending = false
+        FleeDescentStartedAt = 0
     end
 
     local function StopFleeFly()
@@ -5394,6 +5404,13 @@ do
         ClearFlightComponents()
         local char = LocalPlayer.Character
         if char then SetCharNoclip(char, false) end
+    end
+
+    local function GetFleeThresholds()
+        local fleeHP = math.clamp(tonumber(Settings.AutoFleeHP) or 45, 5, 90)
+        local rawRecover = tonumber(Settings.AutoFleeRecoverHP) or (fleeHP + 30)
+        local recoverHP = math.clamp(rawRecover, math.min(fleeHP + 15, 95), 95)
+        return fleeHP, recoverHP
     end
 
     task.spawn(function()
@@ -5413,17 +5430,35 @@ do
             if not hum or hum.Health <= 0 then
                 if FleeActive then StopFleeFly() end
                 ClearFleeState()
+                FleeGraceUntil = 0
                 continue
             end
             if not hrp then continue end
 
             local hpPercent = (hum.Health / math.max(hum.MaxHealth, 1)) * 100
-            if hpPercent <= Settings.AutoFleeHP then
+            local fleeHP, recoverHP = GetFleeThresholds()
+
+            -- Nếu máu tụt xuống dưới ngưỡng chạy trốn (kể cả khi đang trên đường lao xuống), lập tức bay ngược lên trời
+            if hpPercent <= fleeHP then
+                FleeDescending = false
+                FleeDescentStartedAt = 0
                 if not FleeActive then
                     FleeActive = true
-                    FleeReturnPos = hrp.CFrame
+                    local tRoot = CurrentTargetRoot
+                    local basePos = (tRoot and tRoot.Parent and tRoot.Position.Y > -80)
+                        and (tRoot.Position + Vector3.new(0, 14, 0))
+                        or hrp.Position
+                    FleeReturnPos = RJR:SafeGoal(hrp.CFrame.Rotation + basePos, false)
                     FleeStartY = hrp.Position.Y
                     StopTween()
+                end
+            end
+
+            -- Giai đoạn 1: Đang ở trên trời hồi máu cho tới khi đạt ngưỡng hồi phục an toàn (recoverHP, mặc định 75%)
+            if FleeActive and not FleeDescending and hpPercent < recoverHP then
+                local tRoot = CurrentTargetRoot
+                if tRoot and tRoot.Parent and tRoot.Position.Y > -80 then
+                    FleeReturnPos = RJR:SafeGoal(hrp.CFrame.Rotation + (tRoot.Position + Vector3.new(0, 14, 0)), false)
                 end
 
                 local atGravityZone = Vector2.new(hrp.Position.X, hrp.Position.Z).Magnitude >= 1e6
@@ -5452,23 +5487,64 @@ do
                 else
                     FlyStop()
                 end
-            elseif FleeGravity then
+
+            -- Giai đoạn 2A: Đã hồi đủ máu từ vùng Gravity -> dịch chuyển ngược về đảo đánh tiếp
+            elseif FleeActive and FleeGravity then
                 if RJR.GravityTPActive or tick() < FleeGravityRetry then continue end
                 local root = CurrentTargetRoot
-                local goal = root and root.Parent and (hrp.CFrame.Rotation + root.Position + Vector3.new(0, 3, 0))
+                local goal = (root and root.Parent and (hrp.CFrame.Rotation + root.Position + Vector3.new(0, 12, 0)))
                     or FleeReturnPos
                 if not goal or RJR.GravityTeleport(RJR:SafeGoal(goal, false)) then
+                    FleeGraceUntil = tick() + 3.0
                     StopFleeFly()
                     ClearFleeState()
                 else
+                    FleeGravityBackFails += 1
                     FleeGravityRetry = tick() + 1.5
+                    if FleeGravityBackFails >= 3 then
+                        FleeGravity = false
+                        FleeDescending = true
+                        FleeDescentStartedAt = tick()
+                    end
                 end
+
+            -- Giai đoạn 2B: Đã hồi đủ máu trên không -> giữ FleeActive để lao thẳng xuống đảo cho Roblox stream lại HRP của địch rồi mới nhả cho Chase/Combo
             elseif FleeActive then
-                StopFleeFly()
-                local returnPos = FleeReturnPos
-                ClearFleeState()
-                if returnPos then
-                    MoveTo(returnPos, RJR:Speed())
+                if not FleeDescending then
+                    FleeDescending = true
+                    FleeDescentStartedAt = tick()
+                end
+
+                local tChar = CurrentTarget and CurrentTarget.Parent == Players and not IsPVPDisabled(CurrentTarget)
+                    and CurrentTarget.Character or nil
+                local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart") or nil
+                if tRoot and tRoot.Parent and tRoot.Position.Y > -80 then
+                    CurrentTargetRoot = tRoot
+                    FleeReturnPos = RJR:SafeGoal(hrp.CFrame.Rotation + (tRoot.Position + Vector3.new(0, 14, 0)), false)
+                end
+
+                local goalCF = FleeReturnPos
+                if not goalCF then
+                    FleeGraceUntil = tick() + 3.0
+                    StopFleeFly()
+                    ClearFleeState()
+                    continue
+                end
+
+                local goalPos = goalCF.Position
+                local distToGoal = (hrp.Position - goalPos).Magnitude
+                local distToTarget = (tRoot and tRoot.Parent) and (hrp.Position - tRoot.Position).Magnitude or math.huge
+                local timedOut = (tick() - FleeDescentStartedAt) >= 10
+
+                if distToTarget <= 90 or distToGoal <= 35 or timedOut then
+                    FleeGraceUntil = tick() + 3.0
+                    StopFleeFly()
+                    ClearFleeState()
+                    MoveTo(goalCF, RJR:Speed())
+                else
+                    local char = LocalPlayer.Character
+                    if char then SetCharNoclip(char, true) end
+                    FlyMoveTo(goalPos)
                 end
             end
         end
@@ -6727,8 +6803,13 @@ end
 -- MAIN TARGET LOOP, CHARACTER RESPAWN, ANTI-SIT, LAVA & ESP
 -- ═══════════════════════════════════════════════════════════════
 task.spawn(function()
+    local lastLoopClock = tick()
     while true do
         task.wait(Settings.AutoBounty and 0.1 or 0.4)
+        local nowTick = tick()
+        local loopDt = math.clamp(nowTick - lastLoopClock, 0, 1.0)
+        lastLoopClock = nowTick
+
         local loopOk = pcall(function()
             if not Settings.AutoBounty then
                 if CurrentTarget then ResetTarget() end
@@ -6741,12 +6822,23 @@ task.spawn(function()
                 InstallAimHooks()
             end
 
+            local inFleeProtected = FleeActive or (nowTick < FleeGraceUntil)
+            -- Đóng băng thời gian LockTime trong lúc đang bay lên trời hồi máu để không bị skip oan khi lao xuống
+            if FleeActive and CurrentTarget and TargetLockStart > 0 then
+                TargetLockStart += loopDt
+            end
+
             if CurrentTarget then
                 Stay:UpdateEngagement(CurrentTarget)
-                local valid = EvaluateTarget(CurrentTarget)
+                local valid, reason = EvaluateTarget(CurrentTarget)
                 local gone = not CurrentTarget:IsDescendantOf(Players)
                 if valid and not gone and not IsTempSkipped(CurrentTarget) then
                     TargetInvalidSince = nil
+                    CurrentTargetRoot = CurrentTarget.Character
+                        and CurrentTarget.Character:FindFirstChild("HumanoidRootPart")
+                elseif inFleeProtected and not gone and not IsTempSkipped(CurrentTarget)
+                    and (reason == "missing_parts" or reason == "no_character" or reason == "too_far" or reason == "no_local_hrp") then
+                    -- Giữ mục tiêu khi ở độ cao 1500+ studs / vùng Gravity khiến StreamingEnabled tạm ẩn HRP của địch dưới đất
                     CurrentTargetRoot = CurrentTarget.Character
                         and CurrentTarget.Character:FindFirstChild("HumanoidRootPart")
                 else
@@ -6755,17 +6847,17 @@ task.spawn(function()
                 end
             end
 
-            if CurrentTarget and TargetLockStart > 0
-                and tick() - TargetLockStart >= (tonumber(Settings.LockTime) or 90) then
+            if not inFleeProtected and CurrentTarget and TargetLockStart > 0
+                and nowTick - TargetLockStart >= (tonumber(Settings.LockTime) or 90) then
                 MarkTempSkip(CurrentTarget, 30)
                 ResetTarget()
                 TargetInvalidSince = nil
             end
 
-            if not CurrentTarget and not Stay.Armed then
-                if tick() >= NextTargetSwitch then
-                    NextTargetSwitch = tick() + 0.5
-                    LastScanTime = tick()
+            if not CurrentTarget and not Stay.Armed and not FleeActive then
+                if nowTick >= NextTargetSwitch then
+                    NextTargetSwitch = nowTick + 0.5
+                    LastScanTime = nowTick
                     local nearest = GetNearestTarget()
                     if nearest then
                         SetTarget(nearest)
@@ -6778,13 +6870,14 @@ task.spawn(function()
                 HopInterruptedByDanger = false
             end
 
-            if not CurrentTarget and LastScanTime >= TargetLostTime then
+            -- Tuyệt đối không Hop Server khi đang bay trốn hồi máu hoặc vừa đáp xuống đảo (chờ 3s để Roblox stream lại người chơi)
+            if not CurrentTarget and not inFleeProtected and LastScanTime >= TargetLostTime then
                 if IsBountyAtRisk() then
                     HopInterruptedByDanger = true
                     if not HopActive() then
                         DoServerHop()
                     end
-                elseif not HopActive() and tick() >= HopCooldownUntil then
+                elseif not HopActive() and nowTick >= HopCooldownUntil then
                     DoServerHop()
                 end
             end
@@ -6798,6 +6891,7 @@ task.spawn(function()
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()
+    FleeGraceUntil = 0
     task.wait(0.2)
     AimPredictor:Reset()
     StopTween()
