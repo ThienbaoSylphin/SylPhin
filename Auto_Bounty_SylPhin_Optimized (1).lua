@@ -74,7 +74,7 @@ function GravityState.OnShutdown(fn)
 end
 
 -- [CHANGED] Read SetCooldown and invoke the Gravity RemoteFunction.
-do
+;(function()
     local GTP = GravityState.GTP
     local function cooldownBar()
         local ok, bar = pcall(function()
@@ -141,6 +141,29 @@ do
         return nil
     end
 
+    local function hasNonGravityFruit(char)
+        local data = LocalPlayer:FindFirstChild("Data")
+        local df = data and data:FindFirstChild("DevilFruit")
+        if df then
+            local val = tostring(df.Value or "")
+            if val ~= "" and not val:lower():find("gravity", 1, true) then
+                return true
+            end
+        end
+        for _, container in ipairs({ char, LocalPlayer:FindFirstChildOfClass("Backpack") }) do
+            if container then
+                for _, item in ipairs(container:GetChildren()) do
+                    if item:IsA("Tool") and item.ToolTip == "Blox Fruit"
+                        and item.Name ~= "Gravity-Gravity"
+                        and not item.Name:lower():find("gravity", 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
     local function equipGravity(char, hum)
         local ok, equipped = pcall(function()
             local tool = findGravityTool(char)
@@ -161,9 +184,11 @@ do
     -- Gravity F teleport. Keep the fruit equipped for one full second before
     -- resolving the Humanoid remote and firing the same request as Click TP.
     function GTP.teleportTo(targetRoot)
-        if GravityState.FleeActive or GravityState.TeleportAttemptBusy or GravityState.TeleportRecoveryInProgress
+        if GravityState.TeleportAttemptBusy or GravityState.TeleportRecoveryInProgress
             or tick() < GravityState.NextTeleportAttemptAt then return false end
         if not targetRoot or not targetRoot.Parent or not GravityState.GravityFEnabled then return false end
+        if GravityState.IsFleeOrEscape and GravityState.IsFleeOrEscape() then return false end
+        if hasNonGravityFruit(LocalPlayer.Character) then return false end
 
         GravityState.TeleportAttemptBusy = true
         task.spawn(function()
@@ -174,11 +199,12 @@ do
 
                 -- Wait for the character and Gravity fruit to finish loading after join.
                 while tick() < deadline and targetRoot and targetRoot.Parent do
+                    if GravityState.IsFleeOrEscape and GravityState.IsFleeOrEscape() then return end
                     char = LocalPlayer.Character
                     hum = char and char:FindFirstChildOfClass("Humanoid")
                     if char and hum and hum.Health > 0 then
                         tool = findGravityTool(char)
-                        if tool then break end
+                        if tool or hasNonGravityFruit(char) then break end
                     end
                     task.wait(0.15)
                 end
@@ -188,16 +214,19 @@ do
                 if tool.Parent ~= char then hum:EquipTool(tool) end
                 local equipDeadline = tick() + 2
                 while tick() < equipDeadline and tool.Parent ~= char do
+                    if GravityState.IsFleeOrEscape and GravityState.IsFleeOrEscape() then return end
                     task.wait(0.05)
                 end
                 if tool.Parent ~= char then return end
                 task.wait(1)
+                if GravityState.IsFleeOrEscape and GravityState.IsFleeOrEscape() then return end
 
                 -- Wait for Gravity F's cooldown to become ready, then add the
                 -- requested 0.5-second buffer before sending the teleport request.
                 local cooldownDeadline = tick() + 20
                 local cooldownReady = false
                 while tick() < cooldownDeadline and targetRoot and targetRoot.Parent do
+                    if GravityState.IsFleeOrEscape and GravityState.IsFleeOrEscape() then return end
                     if GTP.fReady() then
                         task.wait(0.5)
                         if GTP.fReady() then
@@ -208,6 +237,7 @@ do
                     task.wait(0.05)
                 end
                 if not cooldownReady then return end
+                if GravityState.IsFleeOrEscape and GravityState.IsFleeOrEscape() then return end
 
                 -- Reacquire the live character, tool, and remote after the cooldown wait.
                 char = LocalPlayer.Character
@@ -396,7 +426,7 @@ do
         if onFirstCooldown then pcall(onFirstCooldown) end
         return true
     end
-end
+end)()
 
 local LangMap = {
     ["Restoring visuals; the original flag is unavailable, rejoin to reset it"] = "Đang khôi phục đồ họa; vào lại server để đặt lại hoàn toàn",
@@ -425,7 +455,7 @@ local LangMap = {
     ["No saved settings were found"] = "Không tìm thấy cài đặt đã lưu",
     ["Auto Bounty off"] = "Auto Bounty đang tắt",
     ["Escaping low health"] = "Đang bay trốn do máu thấp",
-    ["Escaping Portal dimension"] = "Đang thoát không gian Portal",
+    ["Escaping Portal dimension"] = "Đang thoát khỏi không gian Portal",
     ["Hopping to another server"] = "Đang đổi sang server khác",
     ["Inf Range"] = "Tầm đánh vô hạn (Inf Range)",
     ["Chasing "] = "Đang săn ",
@@ -503,7 +533,6 @@ local Settings = {
     GunSkills = { "Z", "X" },
     V4Only = { Melee = false, Sword = false, ["Blox Fruit"] = false, Gun = false },
     FPSBoost = false,
-    PvPFPSStabilizer = true,
     UltraFixLag = false,
     Disable3DRender = false,
     FPSCap = "Default",
@@ -519,6 +548,7 @@ local Settings = {
     Dragonstorm = false,
     VoidFruitM1 = false,
     GravityF = true,
+    AutoPortal = true,
     InfRange = false,
     InfRangeMode = "Both",
     AutoHaki = true,
@@ -528,7 +558,6 @@ local Settings = {
     AutoSoru = false,
     AutoEnablePVP = true,
     AutoFlee = false,
-    AutoEscapePortal = true,
     AutoFleeHP = 30,
     ESP = false,
     ESP_ShowName = true,
@@ -704,28 +733,18 @@ do
     }
     local SAFE_ORIGIN_FOLDERS = {
         SafeZones = true,
+        VArenaDimension = true,
         Locations = true,
         PlayerSpawns = true,
         EnemySpawns = true,
         EnemyRegions = true,
     }
-    local KEEP_EFFECT_KEYWORDS = {
-        "Portal", "Teleport", "Dimensional", "Rift", "Indicator",
-        "Safe", "Zone", "Camera", "Cutscene", "Raid", "Fruit", "Drop", "Chest",
-    }
-    local NOOP_FN = function() end
     local Boost = {
         Enabled = false,
         Level = 0,
-        PvPStabilizer = true,
         Render3DDisabled = false,
         CapApplied = false,
         DecorationHidden = false,
-        PvPOriginConn = nil,
-        PvPCamConn = nil,
-        CachedChars = nil,
-        CachedEnemies = nil,
-        CachedOrigin = nil,
         Saved = setmetatable({}, { __mode = "k" }),
         QObj = {},
         QMode = {},
@@ -736,166 +755,6 @@ do
         FlagName = "RemoteEventSingleInvocationSizeLimit",
     }
     Stay.Performance = Boost
-
-    function Boost:ShouldBlockEffect(effectArg)
-        local active = self.Level > 0 or (self.PvPStabilizer and (AutoBountyArmed or GravityState.FleeActive))
-        if not active then return false end
-        local label
-        if typeof(effectArg) == "Instance" then
-            local ok, full = pcall(effectArg.GetFullName, effectArg)
-            label = ok and full or effectArg.Name
-        elseif type(effectArg) == "string" then
-            label = effectArg
-        else
-            return false
-        end
-        for i = 1, #KEEP_EFFECT_KEYWORDS do
-            if string.find(label, KEEP_EFFECT_KEYWORDS[i], 1, true) then
-                return false
-            end
-        end
-        return true
-    end
-
-    function Boost:SyncCameraShaker(suppress)
-        local env = (getgenv and getgenv()) or _G
-        pcall(function()
-            local util = ReplicatedStorage:FindFirstChild("Util")
-            local mod = util and util:FindFirstChild("CameraShaker")
-            if not mod then return end
-            local ok, shaker = pcall(require, mod)
-            if not ok or type(shaker) ~= "table" then return end
-            if type(env) == "table" and not env.__SylPhinCamShakerOrig then
-                env.__SylPhinCamShakerOrig = {
-                    Start = shaker.Start,
-                    Shake = shaker.Shake,
-                    ShakeOnce = shaker.ShakeOnce,
-                    ShakeSustain = shaker.ShakeSustain,
-                }
-            end
-            local orig = type(env) == "table" and env.__SylPhinCamShakerOrig or nil
-            if suppress then
-                pcall(function() if orig and orig.Stop then orig.Stop(shaker) elseif shaker.Stop then shaker:Stop() end end)
-                shaker.Start = NOOP_FN
-                shaker.Shake = NOOP_FN
-                shaker.ShakeOnce = NOOP_FN
-                shaker.ShakeSustain = NOOP_FN
-            elseif orig then
-                if orig.Start then shaker.Start = orig.Start end
-                if orig.Shake then shaker.Shake = orig.Shake end
-                if orig.ShakeOnce then shaker.ShakeOnce = orig.ShakeOnce end
-                if orig.ShakeSustain then shaker.ShakeSustain = orig.ShakeSustain end
-            end
-        end)
-    end
-
-    function Boost:SyncDamageCounter(suppress)
-        local env = (getgenv and getgenv()) or _G
-        pcall(function()
-            local assets = ReplicatedStorage:FindFirstChild("Assets")
-            local guiFolder = assets and assets:FindFirstChild("GUI")
-            local dmgGui = guiFolder and guiFolder:FindFirstChild("DamageCounter")
-            if dmgGui and dmgGui:IsA("LayerCollector") or (dmgGui and dmgGui:IsA("BillboardGui")) then
-                dmgGui.Enabled = not suppress
-            elseif dmgGui then
-                pcall(function() dmgGui.Enabled = not suppress end)
-            end
-        end)
-        pcall(function()
-            local mod = ReplicatedStorage:FindFirstChild("DamageCounter")
-            if not mod then return end
-            local ok, dc = pcall(require, mod)
-            if not ok or type(dc) ~= "table" then return end
-            if type(env) == "table" and not env.__SylPhinDmgOrig then
-                env.__SylPhinDmgOrig = {
-                    Increment = dc.Increment,
-                    Start = dc.Start,
-                    Update = dc.Update,
-                }
-            end
-            local orig = type(env) == "table" and env.__SylPhinDmgOrig or nil
-            if suppress then
-                dc.Increment = NOOP_FN
-                dc.Start = NOOP_FN
-                dc.Update = NOOP_FN
-            elseif orig then
-                if orig.Increment then dc.Increment = orig.Increment end
-                if orig.Start then dc.Start = orig.Start end
-                if orig.Update then dc.Update = orig.Update end
-            end
-        end)
-    end
-
-    function Boost:SyncEffectFilter(enableHook)
-        local env = (getgenv and getgenv()) or _G
-        if type(env) ~= "table" then return end
-        if not enableHook then
-            env.__SylPhinEffectShouldBlock = nil
-            return
-        end
-        env.__SylPhinEffectShouldBlock = function(effectArg)
-            return self:ShouldBlockEffect(effectArg)
-        end
-        if env.__SylPhinEffectHooked or type(getconnections) ~= "function" then return end
-        pcall(function()
-            local effectFolder = ReplicatedStorage:FindFirstChild("Effect")
-            local bindable = effectFolder and effectFolder:FindFirstChild("Bindable")
-            if not bindable or not bindable:IsA("BindableEvent") then return end
-            env.__SylPhinEffectHooked = true
-            for _, conn in ipairs(getconnections(bindable.Event)) do
-                local origFn = conn.Enabled and conn.Function
-                if type(origFn) == "function" then
-                    conn:Disable()
-                    bindable.Event:Connect(function(action, arg2, ...)
-                        local blocker = env.__SylPhinEffectShouldBlock
-                        if action == "spawn" and blocker and blocker(arg2) then
-                            return
-                        end
-                        return origFn(action, arg2, ...)
-                    end)
-                end
-            end
-        end)
-    end
-
-    function Boost:SyncPvPGuards()
-        local active = self.Level > 0 or self.PvPStabilizer == true
-        self:SyncCameraShaker(active)
-        self:SyncDamageCounter(active)
-        self:SyncEffectFilter(active)
-
-        if self.PvPOriginConn then self.PvPOriginConn:Disconnect(); self.PvPOriginConn = nil end
-        if self.PvPCamConn then self.PvPCamConn:Disconnect(); self.PvPCamConn = nil end
-
-        if self.PvPStabilizer and self.Level == 0 then
-            local function fastMutePvP(obj)
-                if not AutoBountyArmed and not GravityState.FleeActive then return end
-                if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-                    or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
-                    if not obj.Parent or obj.Parent.Name ~= "ElectricFire" then
-                        pcall(function() obj.Enabled = false end)
-                    end
-                elseif obj:IsA("Explosion") then
-                    pcall(function() obj.Visible = false; obj.BlastPressure = 0 end)
-                elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
-                    pcall(function() obj.Enabled = false end)
-                end
-            end
-            local origin = Workspace:FindFirstChild("_WorldOrigin")
-            if origin then
-                self.PvPOriginConn = origin.DescendantAdded:Connect(fastMutePvP)
-            end
-            local cam = Workspace.CurrentCamera
-            if cam then
-                self.PvPCamConn = cam.DescendantAdded:Connect(fastMutePvP)
-            end
-        end
-    end
-
-    function Boost:SetPvPStabilizer(enabled)
-        self.PvPStabilizer = enabled ~= false
-        self:SyncPvPGuards()
-    end
 
     function Boost:NormalizeCap(raw)
         local text = string.lower((tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")))
@@ -953,32 +812,10 @@ do
         end)
     end
 
-    function Boost:IsVisualCandidate(obj)
-        if obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("Atmosphere") then
-            return true
-        end
-        if self.Level >= 2 and (obj:IsA("SpecialMesh") or obj:IsA("Shirt") or obj:IsA("Pants") or obj:IsA("ShirtGraphic")) then
-            return true
-        end
-        return false
-    end
-
     function Boost:Classify(obj)
-        local characters = self.CachedChars
-        if not characters or characters.Parent ~= Workspace then
-            characters = Workspace:FindFirstChild("Characters")
-            self.CachedChars = characters
-        end
-        local enemies = self.CachedEnemies
-        if not enemies or enemies.Parent ~= Workspace then
-            enemies = Workspace:FindFirstChild("Enemies")
-            self.CachedEnemies = enemies
-        end
-        local worldOrigin = self.CachedOrigin
-        if not worldOrigin or worldOrigin.Parent ~= Workspace then
-            worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
-            self.CachedOrigin = worldOrigin
-        end
+        local characters = Workspace:FindFirstChild("Characters")
+        local enemies = Workspace:FindFirstChild("Enemies")
+        local worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
         local cam = Workspace.CurrentCamera
         local inCombat, inAccessory, inSafeOrLoc, inVfxFolder = false, false, false, false
         local cursor = obj
@@ -1033,7 +870,6 @@ do
 
     function Boost:Apply(obj)
         if self:ApplyFastVFX(obj) then return end
-        if not self:IsVisualCandidate(obj) then return end
         local isGui, inCombat, inAccessory, inSafeOrLoc, inVfxFolder = self:Classify(obj)
         if isGui or inSafeOrLoc then return end
         if obj:IsA("Atmosphere") then
@@ -1170,16 +1006,13 @@ do
             self.WorldAdded = Workspace.DescendantAdded:Connect(function(obj)
                 if self.Level <= 0 then return end
                 local ok, handled = pcall(self.ApplyFastVFX, self, obj)
-                if not (ok and handled) and self:IsVisualCandidate(obj) then
+                if not (ok and handled) then
                     self:Push(obj, 1)
                 end
             end)
             self.LightAdded = self.Lighting.DescendantAdded:Connect(function(obj)
                 if self.Level <= 0 then return end
-                local ok, handled = pcall(self.ApplyFastVFX, self, obj)
-                if not (ok and handled) and self:IsVisualCandidate(obj) then
-                    self:Push(obj, 1)
-                end
+                self:Push(obj, 1)
             end)
         else
             for obj in pairs(self.Saved) do
@@ -1202,7 +1035,6 @@ do
         if not self.Worker then
             self.Worker = RunService.Heartbeat:Connect(function() SafeCall(self.Drain, self) end)
         end
-        self:SyncPvPGuards()
     end
 
     function Boost:SetEnabled(value)
@@ -1210,12 +1042,6 @@ do
     end
 
     function Boost:Shutdown()
-        if self.PvPOriginConn then self.PvPOriginConn:Disconnect(); self.PvPOriginConn = nil end
-        if self.PvPCamConn then self.PvPCamConn:Disconnect(); self.PvPCamConn = nil end
-        self.PvPStabilizer = false
-        self:SyncCameraShaker(false)
-        self:SyncDamageCounter(false)
-        self:SyncEffectFilter(false)
         self:Set3DRenderDisabled(false)
         self:ApplyFPSCap("Default", true)
         self:SetMode(false, false)
@@ -1669,16 +1495,8 @@ local function InstallGameMouseHook()
 end
 
 local function InstallAimHooks()
-    if Aim.MouseHookInstalled and Aim.GameHookReady then return end
-    if Aim.HooksInstalling then return end
     SafeCall(InstallGameMouseHook)
-    local ok, installed = SafeCall(InstallMouseModuleHook)
-    if ok and installed then return end
-    if type(getrawmetatable) ~= "function" or type(setreadonly) ~= "function" then
-        Aim.HooksInstalling = true
-        return
-    end
-    Aim.HooksInstalling = true
+    if SafeCall(InstallMouseModuleHook) then return end
     task.spawn(function()
         local deadline = tick() + 10
         while GravityState.ScriptAlive and tick() < deadline do
@@ -1702,6 +1520,10 @@ local RJR = {
     TweenRefreshDist = 4,
     Tween = game:GetService("TweenService")
 }
+
+GravityState.IsFleeOrEscape = function()
+    return FleeActive or RJR.VEscapeActive == true or RJR.PortalTPActive == true
+end
 
 local function StopTween()
     if ActiveTween then
@@ -1877,21 +1699,11 @@ function RJR:WaterFloor(pos)
         self.WaterParams.FilterType = Enum.RaycastFilterType.Exclude
         self.WaterParams.IgnoreWater = false
     end
-    local excluded = self.WaterExclude
-    if not excluded then
-        excluded = {}
-        self.WaterExclude = excluded
-    else
-        table.clear(excluded)
+    local excluded = {}
+    for _, obj in pairs({ LocalPlayer.Character, Workspace:FindFirstChild("Characters"),
+        Workspace.CurrentCamera, Workspace:FindFirstChild("_WorldOrigin") }) do
+        excluded[#excluded + 1] = obj
     end
-    local c1 = LocalPlayer.Character
-    local c2 = Workspace:FindFirstChild("Characters")
-    local c3 = Workspace.CurrentCamera
-    local c4 = Workspace:FindFirstChild("_WorldOrigin")
-    if c1 then excluded[#excluded + 1] = c1 end
-    if c2 then excluded[#excluded + 1] = c2 end
-    if c3 then excluded[#excluded + 1] = c3 end
-    if c4 then excluded[#excluded + 1] = c4 end
     self.WaterParams.FilterDescendantsInstances = excluded
     local top = math.max(pos.Y, surface or pos.Y) + 32
     local hit = Workspace:Raycast(Vector3.new(pos.X, top, pos.Z), Vector3.new(0, -160, 0), self.WaterParams)
@@ -1967,7 +1779,7 @@ local function ChaseStep()
     CurrentTargetRoot = targetRoot
     Aim.Part = targetRoot
     Aim.Pos = targetRoot.CFrame
-    if FleeActive or HopActive() then
+    if FleeActive or RJR.VEscapeActive or RJR.PortalTPActive or HopActive() then
         StopTween()
         NoclipStop()
         return
@@ -2235,6 +2047,15 @@ local function FleeUpLogic()
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         if not hum or not hrp or hum.Health <= 0 then return end
 
+        if hum.PlatformStand then hum.PlatformStand = false end
+        if hum.Sit then hum.Sit = false end
+        for _, child in ipairs(hrp:GetChildren()) do
+            if (child:IsA("BodyVelocity") or child:IsA("BodyPosition") or child:IsA("BodyGyro"))
+                and not child.Name:find("AutoBounty", 1, true) then
+                child:Destroy()
+            end
+        end
+
         SetCharNoclip(char, true)
         FlyMoveTo(hrp.Position + Vector3.new(0, 100, 0))
     end)
@@ -2481,7 +2302,6 @@ task.spawn(function()
                 CurrentTarget = nil
                 CurrentTargetRoot = nil
                 FleeActive = false
-                GravityState.FleeActive = false
                 ManualHopRequested = false
                 DeathHopRequested = false
 
@@ -2982,14 +2802,26 @@ local function StartHopAscend()
     local startY = (hrp0 and tonumber(hrp0.Position.Y)) or tonumber(HopPrepStartY) or 0
     HopPrepStartY = startY
     HopAscendThread = task.spawn(function()
+        local wasInVEscape = false
         while HopActive() do
-            local hrp = GetHRP(LocalPlayer)
-            if hrp then
-                local currentY = tonumber(hrp.Position.Y) or startY
-                if currentY - startY < 1500 then
-                    SafeCall(FleeUpLogic)
-                else
-                    FlyStop()
+            if RJR.VEscapeActive then
+                wasInVEscape = true
+                FlyStop()
+                ClearFlightComponents()
+            else
+                local hrp = GetHRP(LocalPlayer)
+                if hrp then
+                    if wasInVEscape then
+                        wasInVEscape = false
+                        startY = tonumber(hrp.Position.Y) or startY
+                        HopPrepStartY = startY
+                    end
+                    local currentY = tonumber(hrp.Position.Y) or startY
+                    if currentY - startY < 1500 then
+                        SafeCall(FleeUpLogic)
+                    else
+                        FlyStop()
+                    end
                 end
             end
             task.wait(0.1)
@@ -3552,7 +3384,8 @@ local function SoruTo(targetPosition)
 end
 
 local function SoruToTarget()
-    if FleeActive or tick() - SoruLastTime < 10 then return end
+    if FleeActive or RJR.VEscapeActive or RJR.PortalTPActive or HopActive() then return end
+    if tick() - SoruLastTime < 10 then return end
     local targetRoot = CurrentTargetRoot
     local myRoot = GetHRP(LocalPlayer)
     if not targetRoot or not targetRoot.Parent or not myRoot then return end
@@ -3567,355 +3400,134 @@ end
 task.spawn(function()
     while GravityState.ScriptAlive do
         task.wait(1)
-        if GravityState.ScriptAlive and Settings.AutoSoru and AutoBountyArmed and not FleeActive and not ManualHopRequested then
+        if GravityState.ScriptAlive and Settings.AutoSoru and AutoBountyArmed and not ManualHopRequested then
             SafeCall(SoruToTarget)
         end
     end
 end)
 
--- [CHANGED] Portal C / Dimensional Rift escape + full low-HP heal hysteresis
-do
+-- [CHANGED]
+;(function()
+    local FLEE_ASCEND = 1500
+    local FLEE_PLAYER_RANGE = 1500
     local FleeReturnPos = nil
+    local FleeStartY = nil
     local FleeTween = nil
     local FleeSkyLocked = false
-    local FleeWorkerRunning = false
-    local FleeLastPos = nil
-    local RiftExitCache, RiftExitCacheAt = nil, 0
-    local LastRiftTouchAt = 0
-    local RiftSweepAlpha = 0
-    local RiftSweepDir = 1
 
-    local function SetFleeFlag(active)
-        FleeActive = active == true
-        GravityState.FleeActive = FleeActive
-        if not FleeActive then
-            Stay.EscapingPortal = false
+    local function PlayersWithinRange(range)
+        local myHRP = GetHRP(LocalPlayer)
+        if not myHRP then return 0 end
+        local myPos = myHRP.Position
+        local count = 0
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                local hum = GetHumanoid(plr)
+                local hrp = GetHRP(plr)
+                if hum and hrp and hum.Health > 0
+                    and (hrp.Position - myPos).Magnitude <= range then
+                    count = count + 1
+                end
+            end
+        end
+        return count
+    end
+
+    local function StripEnemyMovers(hum, root)
+        if hum then
+            if hum.PlatformStand then hum.PlatformStand = false end
+            if hum.Sit then hum.Sit = false end
+        end
+        if root then
+            for _, child in ipairs(root:GetChildren()) do
+                if (child:IsA("BodyVelocity") or child:IsA("BodyPosition") or child:IsA("BodyGyro"))
+                    and not child.Name:find("AutoBounty", 1, true) then
+                    pcall(function() child:Destroy() end)
+                end
+            end
         end
     end
 
     local function ClearFleeState()
-        SetFleeFlag(false)
+        FleeActive = false
         FleeReturnPos = nil
+        FleeStartY = nil
         FleeSkyLocked = false
-        FleeWorkerRunning = false
-        FleeLastPos = nil
         if FleeTween then pcall(function() FleeTween:Cancel() end); FleeTween = nil end
     end
-
     local function StopFleeFly()
         FlyStop()
         ClearFlightComponents()
         local char = LocalPlayer.Character
         if char then pcall(SetCharNoclip, char, false) end
     end
-
-    local function DetectPortalRift(myPos)
-        if not myPos then return false, nil, 0 end
-        local origin = Workspace:FindFirstChild("_WorldOrigin")
-        local locations = origin and origin:FindFirstChild("Locations")
-        if locations then
-            for _, loc in ipairs(locations:GetChildren()) do
-                if loc:IsA("BasePart") then
-                    local lower = string.lower(loc.Name)
-                    if loc.Name == "Dimensional Rift"
-                        or string.find(lower, "dimensional", 1, true)
-                        or string.find(lower, "rift", 1, true) then
-                        local mesh = loc:FindFirstChildOfClass("SpecialMesh")
-                        local radius = math.max(
-                            mesh and (mesh.Scale.X * 0.5) or 0,
-                            math.max(loc.Size.X, loc.Size.Z) * 0.5,
-                            380
-                        )
-                        if (myPos - loc.Position).Magnitude <= radius + 150 then
-                            return true, loc.Position, radius
-                        end
-                    end
-                end
-            end
-        end
-        for _, container in ipairs({ Workspace:FindFirstChild("Map"), origin }) do
-            if container then
-                local riftObj = container:FindFirstChild("Dimensional Rift") or container:FindFirstChild("DimensionalRift")
-                if riftObj then
-                    local ok, pivot = pcall(function()
-                        return riftObj:IsA("BasePart") and riftObj.Position or riftObj:GetPivot().Position
-                    end)
-                    if ok and pivot and (myPos - pivot).Magnitude <= 600 then
-                        return true, pivot, 450
-                    end
-                end
-            end
-        end
-        return false, nil, 0
-    end
-
-    local function FindRiftExitPart(riftCenter, riftRadius)
-        local now = os.clock()
-        if RiftExitCache and RiftExitCache.Parent and now - RiftExitCacheAt < 0.25 then
-            if (RiftExitCache.Position - riftCenter).Magnitude <= riftRadius + 200 then
-                return RiftExitCache
-            end
-        end
-        RiftExitCacheAt = now
-        RiftExitCache = nil
-
-        local bestPart, bestScore = nil, -math.huge
-        local function consider(part)
-            if not part or not part:IsA("BasePart") then return end
-            local maxDim = math.max(part.Size.X, part.Size.Y, part.Size.Z)
-            if maxDim > 160 then return end
-            local delta = part.Position - riftCenter
-            if delta.Magnitude > riftRadius + 180 then return end
-            local hasTouch = part:FindFirstChildOfClass("TouchTransmitter") ~= nil
-            local lower = string.lower(part.Name)
-            local nameMatch = string.find(lower, "exit", 1, true) ~= nil
-                or string.find(lower, "portal", 1, true) ~= nil
-                or string.find(lower, "door", 1, true) ~= nil
-                or string.find(lower, "rift", 1, true) ~= nil
-            if not hasTouch and not nameMatch then return end
-            local horizDist = Vector2.new(delta.X, delta.Z).Magnitude
-            local score = (hasTouch and 500 or 0) + (nameMatch and 200 or 0) + delta.Y - horizDist * 0.6
-            if score > bestScore then
-                bestScore = score
-                bestPart = part
-            end
-        end
-
-        local function scanContainer(container, depth)
-            if not container or depth > 3 then return end
-            for _, child in ipairs(container:GetChildren()) do
-                local cName = child.Name
-                if cName ~= "SafeZones" and cName ~= "Locations" and cName ~= "PlayerSpawns"
-                    and cName ~= "EnemySpawns" and cName ~= "EnemyRegions" then
-                    if child:IsA("BasePart") then
-                        consider(child)
-                    end
-                    if depth < 3 then
-                        scanContainer(child, depth + 1)
-                    end
-                end
-            end
-        end
-
-        local origin = Workspace:FindFirstChild("_WorldOrigin")
-        if origin then scanContainer(origin, 1) end
-        local map = Workspace:FindFirstChild("Map")
-        if map then
-            local riftModel = map:FindFirstChild("Dimensional Rift") or map:FindFirstChild("DimensionalRift")
-            if riftModel then scanContainer(riftModel, 1) end
-        end
-
-        RiftExitCache = bestPart
-        return bestPart
-    end
-
-    local function PlayerHasPortalFruit(plr)
-        if not plr then return false end
-        local char = plr.Character
-        if char and (char:FindFirstChild("Portal-Portal") or char:FindFirstChild("Door-Door")) then
-            return true
-        end
-        local bp = plr:FindFirstChild("Backpack")
-        if bp and (bp:FindFirstChild("Portal-Portal") or bp:FindFirstChild("Door-Door")) then
-            return true
-        end
-        local data = plr:FindFirstChild("Data")
-        local df = data and data:FindFirstChild("DevilFruit")
-        if df and type(df.Value) == "string" then
-            local lower = string.lower(df.Value)
-            if string.find(lower, "portal", 1, true) or string.find(lower, "door", 1, true) then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function GetNearestThreatInfo(myPos)
-        local nearestEnemyPos, nearestDist = nil, math.huge
-        local portalThreat = false
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer and plr.Character then
-                local eRoot = plr.Character:FindFirstChild("HumanoidRootPart")
-                local eHum = plr.Character:FindFirstChildOfClass("Humanoid")
-                if eRoot and eHum and eHum.Health > 0 then
-                    local d = (eRoot.Position - myPos).Magnitude
-                    if d < nearestDist then
-                        nearestDist = d
-                        nearestEnemyPos = eRoot.Position
-                    end
-                    if d <= 420 and PlayerHasPortalFruit(plr) then
-                        portalThreat = true
-                    end
-                end
-            end
-        end
-        if not portalThreat and CurrentTarget and PlayerHasPortalFruit(CurrentTarget) then
-            portalThreat = true
-        end
-        local nearPortalPartPos = nil
-        local origin = Workspace:FindFirstChild("_WorldOrigin")
-        if origin then
-            for _, child in ipairs(origin:GetChildren()) do
-                if child:IsA("BasePart") then
-                    local lower = string.lower(child.Name)
-                    if (string.find(lower, "portal", 1, true)
-                        or string.find(lower, "warp", 1, true)
-                        or string.find(lower, "rift", 1, true)
-                        or child:FindFirstChildOfClass("TouchTransmitter") ~= nil)
-                        and (child.Position - myPos).Magnitude <= 180 then
-                        portalThreat = true
-                        nearPortalPartPos = child.Position
-                        break
-                    end
-                elseif child:IsA("Model") then
-                    local lower = string.lower(child.Name)
-                    if string.find(lower, "portal", 1, true) or string.find(lower, "warp", 1, true) then
-                        local ok, pPos = pcall(function() return child:GetPivot().Position end)
-                        if ok and pPos and (pPos - myPos).Magnitude <= 180 then
-                            portalThreat = true
-                            nearPortalPartPos = pPos
-                            break
-                        end
-                    end
-                end
-            end
-        end
-        return nearestEnemyPos, nearestDist, portalThreat, nearPortalPartPos
-    end
-
-    local function ComputeFleeClimbGoal(myPos)
-        local enemyPos, enemyDist, _, portalPos = GetNearestThreatInfo(myPos)
-        local away = Vector3.zero
-        if portalPos then
-            local flat = Vector3.new(myPos.X - portalPos.X, 0, myPos.Z - portalPos.Z)
-            if flat.Magnitude > 0.5 then away = away + flat.Unit * 1.4 end
-        end
-        if enemyPos and enemyDist < 450 then
-            local flat = Vector3.new(myPos.X - enemyPos.X, 0, myPos.Z - enemyPos.Z)
-            if flat.Magnitude > 0.5 then away = away + flat.Unit end
-        end
-        if away.Magnitude < 0.1 then
-            local angle = Random:NextNumber(0, math.pi * 2)
-            away = Vector3.new(math.cos(angle), 0, math.sin(angle))
-        else
-            away = away.Unit
-        end
-        local horizPush = (portalPos or (enemyDist and enemyDist < 280)) and 160 or 45
-        return myPos + Vector3.new(away.X * horizPush, 210, away.Z * horizPush)
-    end
-
-    local function StepEscapePortalRift(char, hrp, riftCenter, riftRadius)
-        Stay.EscapingPortal = true
-        FleeSkyLocked = false
-        SetCharNoclip(char, true)
-        pcall(function() hrp.CanTouch = true end)
-
-        local exitPart = FindRiftExitPart(riftCenter, riftRadius)
-        if exitPart and exitPart.Parent then
-            local exitPos = exitPart.Position
-            FlyMoveTo(exitPos)
-            if (exitPos - hrp.Position).Magnitude <= 90 then
-                pcall(function() hrp.CFrame = CFrame.new(exitPos) end)
-            end
-            if type(firetouchinterest) == "function" and tick() - LastRiftTouchAt >= 0.14 then
-                LastRiftTouchAt = tick()
-                pcall(firetouchinterest, hrp, exitPart, 0)
-                pcall(firetouchinterest, hrp, exitPart, 1)
-            end
-            return
-        end
-
-        -- Sweep straight through the central ceiling exit door of Dimensional Rift.
-        RiftSweepAlpha = RiftSweepAlpha + RiftSweepDir * 0.16
-        if RiftSweepAlpha >= 1 then
-            RiftSweepAlpha = 1
-            RiftSweepDir = -1
-        elseif RiftSweepAlpha <= 0 then
-            RiftSweepAlpha = 0
-            RiftSweepDir = 1
-        end
-        local sweepY = riftCenter.Y + 110 + RiftSweepAlpha * 165
-        local goal = Vector3.new(riftCenter.X, sweepY, riftCenter.Z)
-        FlyMoveTo(goal)
-        if (goal - hrp.Position).Magnitude <= 75 then
-            pcall(function() hrp.CFrame = CFrame.new(goal) end)
-        end
-    end
-
-    local function LaunchFleeWorker()
-        if FleeWorkerRunning then return end
-        FleeWorkerRunning = true
+    local function FinishFleeAtSky(skyPos)
         task.spawn(function()
-            while FleeActive and not ManualHopRequested and AutoBountyArmed and GravityState.ScriptAlive do
+            while GravityState.ScriptAlive and FleeActive and not RJR.VEscapeActive and not ManualHopRequested and AutoBountyArmed do
                 local char = LocalPlayer.Character
                 local hum = char and char:FindFirstChildOfClass("Humanoid")
                 local root = char and char:FindFirstChild("HumanoidRootPart")
-                if not char or not hum or hum.Health <= 0 or not root then break end
+                if not char or not hum or hum.Health <= 0 or not root then return end
 
-                local inRift, riftCenter, riftRadius = DetectPortalRift(root.Position)
-                if inRift then
-                    StepEscapePortalRift(char, root, riftCenter, riftRadius)
-                    task.wait(0.06)
-                    continue
-                end
-
-                Stay.EscapingPortal = false
-                if FleeSkyLocked then
-                    task.wait(0.1)
-                    continue
-                end
-
+                StripEnemyMovers(hum, root)
                 SetCharNoclip(char, true)
 
-                -- Only try Gravity F sky teleport once outside Dimensional Rift.
-                pcall(GravityState.GTP.prepare)
-                if GravityState.GravityFEnabled
+                -- Equip Gravity while still climbing; don't wait for a cooldown UI that
+                -- only appears after the tool is equipped.
+                local hasGravity = false
+                if GravityState.GravityFEnabled then
+                    local okPrep, prepped = pcall(GravityState.GTP.prepare)
+                    hasGravity = okPrep and prepped == true
+                end
+                if hasGravity
                     and tick() >= GravityState.GravityFTeamReadyAt
                     and GravityState.GTP.fReady() then
-                    pcall(function()
-                        GravityState.GTP.runFSequence(function()
-                            local live = GetHRP(LocalPlayer)
-                            local base = live and live.Position or root.Position
-                            return Vector3.new(base.X + 250, GravityState.FLEE_SKY_Y, base.Z + 250)
+                    local fired = false
+                    local ok, result = pcall(function()
+                        return GravityState.GTP.runFSequence(function()
+                            return skyPos
                         end, function()
-                            local live = GetHRP(LocalPlayer)
-                            return not FleeActive or ManualHopRequested or not AutoBountyArmed
-                                or (live ~= nil and (DetectPortalRift(live.Position)))
+                            return not FleeActive or RJR.VEscapeActive or ManualHopRequested or not AutoBountyArmed
                         end, function()
-                            task.delay(0.2, function()
-                                local live = GetHRP(LocalPlayer)
-                                if FleeActive and live and live.Position.Y >= 8000 and not DetectPortalRift(live.Position) then
-                                    FleeSkyLocked = true
-                                    FlyStop()
-                                end
-                            end)
+                            fired = true
+                            FleeSkyLocked = true
+                            FlyStop()
                         end)
                     end)
-                    local afterRoot = GetHRP(LocalPlayer)
-                    if afterRoot and afterRoot.Position.Y >= 8000 and not DetectPortalRift(afterRoot.Position) then
+                    if fired or (ok and result == true) then
                         FleeSkyLocked = true
                         FlyStop()
-                        task.wait(0.1)
-                        continue
+                        return
                     end
                 end
 
-                -- Climb diagonally up and away from enemy / World Warp portal rings.
+                -- Maintain upward velocity until safely above all players, then hover in place.
                 root = GetHRP(LocalPlayer)
                 if root then
-                    if root.Position.Y >= 14000 then
-                        FleeSkyLocked = true
-                        FlyStop()
+                    local climbed = root.Position.Y - (FleeStartY or root.Position.Y)
+                    if hasGravity or climbed < FLEE_ASCEND or PlayersWithinRange(FLEE_PLAYER_RANGE) > 0 then
+                        FlyMoveTo(root.Position + Vector3.new(0, 150, 0))
                     else
-                        FlyMoveTo(ComputeFleeClimbGoal(root.Position))
+                        FlyStop()
                     end
                 end
-                task.wait(0.07)
+                task.wait(0.08)
             end
-            FleeWorkerRunning = false
         end)
     end
-
+    local function BeginFleeAscend()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not char or not hum or not hrp or hum.Health <= 0 then return end
+        StripEnemyMovers(hum, hrp)
+        SetCharNoclip(char, true)
+        local enemyRoot = CurrentTarget and GetHRP(CurrentTarget)
+        local enemyPos = enemyRoot and enemyRoot.Position or hrp.Position
+        local skyPos = Vector3.new(enemyPos.X, GravityState.FLEE_SKY_Y, enemyPos.Z)
+        FlyMoveTo(hrp.Position + Vector3.new(0, 150, 0))
+        FinishFleeAtSky(skyPos)
+    end
     task.spawn(function()
         while GravityState.ScriptAlive do
             task.wait(0.1)
@@ -3924,8 +3536,9 @@ do
                 ClearFleeState()
                 break
             end
-            if ManualHopRequested or not AutoBountyArmed or Settings.InfRange
-                or (not Settings.AutoFlee and Settings.AutoEscapePortal == false) then
+            -- Yield control while escaping Portal's VArenaDimension; once exited onto
+            -- the real map, AutoFlee re-triggers immediately and ascends to heal.
+            if RJR.VEscapeActive or ManualHopRequested or not Settings.AutoFlee or not AutoBountyArmed or Settings.InfRange then
                 if FleeActive then StopFleeFly() end
                 ClearFleeState()
                 continue
@@ -3937,66 +3550,182 @@ do
                 ClearFleeState()
                 continue
             end
-            if not hrp or hum.MaxHealth <= 0 then continue end
-
-            local myPos = hrp.Position
+            if not hrp then continue end
             local hpPercent = (hum.Health / hum.MaxHealth) * 100
-            local enterHP = math.clamp(tonumber(Settings.AutoFleeHP) or 30, 1, 95)
-            local recoverHP = math.clamp(math.max(enterHP + 45, 75), math.min(enterHP + 12, 96), 92)
-            local inRift, riftCenter, riftRadius = DetectPortalRift(myPos)
-            local _, nearestEnemyDist, portalThreat = GetNearestThreatInfo(myPos)
-            local canTriggerFlee = Settings.AutoFlee == true
-                or (Settings.AutoEscapePortal ~= false and (inRift or portalThreat))
-
-            if not FleeActive then
-                if canTriggerFlee and hpPercent <= enterHP then
-                    SetFleeFlag(true)
-                    FleeReturnPos = not inRift and hrp.CFrame or nil
-                    FleeSkyLocked = false
-                    FleeLastPos = myPos
+            if hpPercent <= Settings.AutoFleeHP then
+                if not FleeActive then
+                    FleeActive = true
+                    FleeReturnPos = hrp.CFrame
+                    FleeStartY = hrp.Position.Y
                     StopTween()
-                    if inRift then
-                        StepEscapePortalRift(LocalPlayer.Character, hrp, riftCenter, riftRadius)
-                    end
-                    LaunchFleeWorker()
-                end
-            else
-                -- Stay in flee mode until truly healed AND outside any Portal rift.
-                if hpPercent >= recoverHP and not inRift then
-                    StopFleeFly()
-                    local returnPos = FleeReturnPos
-                    ClearFleeState()
-                    if returnPos and not CurrentTargetRoot then
-                        pcall(function() MoveTo(returnPos, RJR:Speed()) end)
-                    end
-                else
-                    local pulledByWarp = FleeLastPos ~= nil and (myPos - FleeLastPos).Magnitude > 420 and myPos.Y < 8000
-                    FleeLastPos = myPos
-                    if inRift then
+                    BeginFleeAscend()
+                elseif FleeSkyLocked then
+                    local liveRoot = GetHRP(LocalPlayer)
+                    if liveRoot and liveRoot.Position.Y < (FleeStartY or 0) + 1000 then
+                        -- Gravity F teleport was rubberbanded or pulled down; resume ascending.
                         FleeSkyLocked = false
-                        FleeReturnPos = nil
-                        LaunchFleeWorker()
-                    elseif FleeSkyLocked then
-                        -- Unlock immediately if enemy Portal C / V or server rubberband pulled us down or close.
-                        if pulledByWarp or myPos.Y < 8000 or nearestEnemyDist < 420 then
-                            FleeSkyLocked = false
-                            FleeReturnPos = nil
-                            LaunchFleeWorker()
-                        else
-                            pcall(function()
-                                hrp.AssemblyLinearVelocity = Vector3.zero
-                                hrp.AssemblyAngularVelocity = Vector3.zero
-                                FlyStop()
-                            end)
-                        end
+                        BeginFleeAscend()
                     else
-                        LaunchFleeWorker()
+                        pcall(function()
+                            if not liveRoot then return end
+                            liveRoot.AssemblyLinearVelocity = Vector3.zero
+                            liveRoot.AssemblyAngularVelocity = Vector3.zero
+                            FlyStop()
+                        end)
+                    end
+                end
+            elseif FleeActive then
+                StopFleeFly()
+                local returnPos = FleeReturnPos
+                ClearFleeState()
+                if returnPos then pcall(function() MoveTo(returnPos, RJR:Speed()) end) end
+            end
+        end
+    end)
+end)()
+
+-- Escape Portal dimensional rift (VArenaDimension -> PortalEye) so low-HP flee and chase never get trapped.
+;(function()
+    local ESCAPE_SPEED = 280
+    local EscapeConn = nil
+
+    local function GetVArena(hrp)
+        if not hrp then return nil end
+        local origin = Workspace:FindFirstChild("_WorldOrigin")
+        if not origin then return nil end
+        local pos = hrp.Position
+        for _, child in ipairs(origin:GetChildren()) do
+            if child.Name == "VArenaDimension" then
+                local center = nil
+                local ok, pivot = pcall(child.GetPivot, child)
+                if ok and pivot then
+                    center = pivot.Position
+                else
+                    local ref = child:FindFirstChild("PortalEye", true) or child:FindFirstChildWhichIsA("BasePart", true)
+                    center = ref and ref.Position or nil
+                end
+                if center then
+                    local offset = pos - center
+                    if math.abs(offset.Y) <= 800 and Vector2.new(offset.X, offset.Z).Magnitude <= 1200 then
+                        return child, center
                     end
                 end
             end
         end
+        return nil
+    end
+    RJR.GetVArena = GetVArena
+
+    local function ResolvePortalEye(arena, center)
+        local eye = arena:FindFirstChild("PortalEye") or arena:FindFirstChild("PortalEye", true)
+        local eyePos, eyePart = nil, nil
+        if eye then
+            if eye:IsA("BasePart") then
+                eyePart = eye
+                eyePos = eye.Position
+            elseif eye:IsA("Model") then
+                local ok, piv = pcall(eye.GetPivot, eye)
+                eyePart = eye.PrimaryPart or eye:FindFirstChildWhichIsA("BasePart", true)
+                eyePos = (ok and piv and piv.Position) or (eyePart and eyePart.Position)
+            end
+        end
+        return eyePos or (center + Vector3.new(0, 192, 0)), eyePart
+    end
+
+    local function StopEscape()
+        if EscapeConn then
+            EscapeConn:Disconnect()
+            EscapeConn = nil
+        end
+        if RJR.VEscapeActive then
+            RJR.VEscapeActive = false
+            NoclipStop()
+            local char = LocalPlayer.Character
+            if char then
+                pcall(SetCharNoclip, char, false)
+                pcall(SetCollide)
+            end
+            local hum = GetHumanoid(LocalPlayer)
+            if hum and hum.Health > 0 and not FleeActive then
+                pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+            end
+        end
+    end
+
+    GravityState.OnShutdown(StopEscape)
+
+    task.spawn(function()
+        while GravityState.ScriptAlive do
+            task.wait(0.1)
+            if not GravityState.ScriptAlive then
+                StopEscape()
+                break
+            end
+            if not AutoBountyArmed and not FleeActive and not HopActive() and not ManualHopRequested then
+                StopEscape()
+                continue
+            end
+            local hum = GetHumanoid(LocalPlayer)
+            local hrp = GetHRP(LocalPlayer)
+            local arena = hrp and hum and hum.Health > 0 and GetVArena(hrp)
+            if not arena then
+                StopEscape()
+                continue
+            end
+            if not RJR.VEscapeActive then
+                RJR.VEscapeActive = true
+                StopTween()
+                FlyStop()
+                ClearFlightComponents()
+                NoclipStart()
+                pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+            end
+            if not EscapeConn then
+                EscapeConn = RunService.Heartbeat:Connect(function(dt)
+                    if not GravityState.ScriptAlive then
+                        StopEscape()
+                        return
+                    end
+                    local root = GetHRP(LocalPlayer)
+                    local liveHum = GetHumanoid(LocalPlayer)
+                    local a, center = GetVArena(root)
+                    if not a or not root then return end
+
+                    if root.Anchored then pcall(function() root.Anchored = false end) end
+                    if not root.CanTouch then pcall(function() root.CanTouch = true end) end
+                    if liveHum then
+                        if liveHum.PlatformStand then liveHum.PlatformStand = false end
+                        if liveHum.Sit then liveHum.Sit = false end
+                    end
+                    for _, child in ipairs(root:GetChildren()) do
+                        if (child:IsA("BodyVelocity") or child:IsA("BodyPosition") or child:IsA("BodyGyro"))
+                            and not child.Name:find("AutoBounty", 1, true) then
+                            pcall(function() child:Destroy() end)
+                        end
+                    end
+
+                    local goal, eyePart = ResolvePortalEye(a, center)
+                    local dir = goal - root.Position
+                    local dist = dir.Magnitude
+                    if dist > 0.5 then
+                        local step = math.min(dist, ESCAPE_SPEED * math.min(dt or (1 / 60), 0.1))
+                        root.CFrame = CFrame.new(root.Position + dir.Unit * step)
+                    else
+                        root.CFrame = CFrame.new(goal)
+                    end
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+
+                    if dist <= 15 and eyePart and type(firetouchinterest) == "function" then
+                        pcall(firetouchinterest, root, eyePart, 0)
+                        pcall(firetouchinterest, root, eyePart, 1)
+                    end
+                end)
+            end
+        end
+        StopEscape()
     end)
-end
+end)()
 
 local function GetSkillUI()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
@@ -4004,21 +3733,40 @@ local function GetSkillUI()
     return main and main:FindFirstChild("Skills")
 end
 
+function RJR.IsPortalFruit(tool)
+    if tool and tool:IsA("Tool") and tool.ToolTip == "Blox Fruit" then
+        if tool.Name:lower():find("portal", 1, true) then return true end
+        local orig = tool:GetAttribute("OriginalName")
+        if type(orig) == "string" and orig:lower():find("portal", 1, true) then return true end
+    end
+    local data = LocalPlayer:FindFirstChild("Data")
+    local df = data and data:FindFirstChild("DevilFruit")
+    if df and tostring(df.Value or ""):lower():find("portal", 1, true) then
+        return true
+    end
+    return false
+end
+
 local function SkillList(weaponTip)
-    -- Gravity F is a forced skill only while Gravity F mode is enabled.
+    -- Gravity F is a forced skill only while Gravity F mode is enabled (and not using Portal).
     -- Return a copy so the user's saved FruitSkills selection is never mutated.
     if weaponTip == "Blox Fruit" then
+        local fruitTool = FindWeaponTool("Blox Fruit")
+        local isPortal = RJR.IsPortalFruit(fruitTool)
         local selected = {}
         for _, key in ipairs(Settings.FruitSkills or {}) do
-            selected[#selected + 1] = key
+            local upperKey = string.upper(tostring(key))
+            if not (isPortal and (upperKey == "C" or upperKey == "V")) then
+                selected[#selected + 1] = key
+            end
         end
-        if GravityState.GravityFEnabled and not table.find(selected, "F") then
+        if GravityState.GravityFEnabled and not isPortal and not table.find(selected, "F") then
             selected[#selected + 1] = "F"
         end
         if Settings.V4Only[weaponTip] then
             local char = LocalPlayer.Character
             local v4 = char and char:FindFirstChild("RaceTransformed")
-            if (not v4 or v4.Value ~= true) and not GravityState.GravityFEnabled then
+            if (not v4 or v4.Value ~= true) and (not GravityState.GravityFEnabled or isPortal) then
                 return {}
             end
         end
@@ -4121,7 +3869,7 @@ local SkillCastToken = 0
 local LastSkillCastTime = 0
 
 local function CastSkill(weaponTip, key, tool)
-    if not AutoBountyArmed or FleeActive or ManualHopRequested or not table.find(SkillList(weaponTip), key) then return false end
+    if not AutoBountyArmed or ManualHopRequested or not table.find(SkillList(weaponTip), key) then return false end
     local root = CurrentTargetRoot
     if not root or not root.Parent then return false end
     local hold = HoldTime(weaponTip, key)
@@ -4160,9 +3908,9 @@ local function NextOrderedSkill()
             end
         end
     end
-    -- Even with a custom combo enabled, Gravity F mode always adds Fruit F.
+    -- Even with a custom combo enabled, Gravity F mode always adds Fruit F (when not using Portal).
     -- This is temporary runtime state; it does not alter or save the user's combo.
-    if GravityState.GravityFEnabled then
+    if GravityState.GravityFEnabled and not RJR.IsPortalFruit(FindWeaponTool("Blox Fruit")) then
         local hasGravityF = false
         for _, entry in ipairs(order) do
             if tostring(entry):match("^Blox Fruit:[Ff]$") then
@@ -4188,7 +3936,7 @@ local function NextOrderedSkill()
 end
 
 local function AutoSkillStep()
-    if FleeActive then return end
+    if FleeActive or RJR.VEscapeActive or RJR.PortalTPActive or HopActive() then return end
     -- The Gravity F teleport/cast sequence owns the tool and input until it finishes.
     -- Pause the normal rotation briefly rather than interrupting its F cast.
     if GravityState.GravityFEnabled and GravityState.FSequenceRunning then return end
@@ -4219,7 +3967,7 @@ local function AutoSkillStep()
         if not Settings.UseSkillCombo or #Settings.SkillOrder == 0 then SkillRotation.Index = orderIndex end
         return
     end
-    if not AutoBountyArmed or FleeActive or ManualHopRequested or CurrentTarget ~= targetPlayer
+    if not AutoBountyArmed or ManualHopRequested or CurrentTarget ~= targetPlayer
         or not CurrentTargetRoot or not CurrentTargetRoot.Parent then return end
     if CastSkill(weaponTip, key, tool) then SkillRotation.Index = orderIndex end
 end
@@ -4228,7 +3976,7 @@ local function StartSkillLoop()
     if SkillLoopThread then return end
     SkillLoopThread = task.spawn(function()
         while GravityState.ScriptAlive do
-            if AutoBountyArmed and not FleeActive and not ManualHopRequested then
+            if AutoBountyArmed and not ManualHopRequested then
                 SafeCall(AutoSkillStep)
             end
             task.wait(0.1)
@@ -4244,7 +3992,7 @@ task.spawn(function()
         if GravityState.GravityFEnabled then
             Settings.HoldWeapon = "Blox Fruit"
         end
-        if AutoBountyArmed and not FleeActive and not Settings.InfRange and tick() >= HoldWeaponReadyAt
+        if AutoBountyArmed and not Settings.InfRange and tick() >= HoldWeaponReadyAt
             and not IsWeaponLocked()
             and (tick() - LastSkillCastTime) > 1.5 then
             local char = LocalPlayer.Character
@@ -4260,6 +4008,390 @@ task.spawn(function()
         end
     end
 end)
+
+--// AUTO PORTAL GATEWAY (ported from Auto_Bounty_SylPhin (6).txt)
+;(function()
+    local GuiService = game:GetService("GuiService")
+    local Localizer = nil
+    task.spawn(function()
+        pcall(function()
+            local locFolder = ReplicatedStorage:WaitForChild("Localization", 10)
+            local autoLoc = locFolder and locFolder:WaitForChild("AutoLocalizer", 10)
+            if autoLoc then
+                Localizer = require(autoLoc)
+            end
+        end)
+    end)
+
+    local AutoPortalConfig = {
+        MinDistance = 1200,
+        MinSaveDistance = 500,
+        Cooldown = 15,      -- Cooldown after a successful teleport
+        FailCooldown = 4,   -- Retry delay when Portal skill C is still on cooldown
+        SkillHold = 0.25,
+        MenuWait = 2.5,
+        TeleportWait = 2.0, -- Wait up to two seconds for the teleport to finish before resuming movement
+    }
+
+    local GatewaysByWorld = {
+        World1 = {
+            ["Starter Island"] = Vector3.new(1071, 16, 1426),
+            ["Jungle"] = Vector3.new(-1612, 36, 149),
+            ["Pirate Village"] = Vector3.new(-1181, 4, 3803),
+            ["Desert"] = Vector3.new(944, 20, 4373),
+            ["Middle Town"] = Vector3.new(-655, 7, 1436),
+            ["Frozen Village"] = Vector3.new(1347, 104, -1319),
+            ["Marine Fortress"] = Vector3.new(-4800, 20, 4300),
+            ["Skylands"] = Vector3.new(-4607, 872, -1667),
+            ["Prison"] = Vector3.new(4875, 5, 734),
+            ["Colosseum"] = Vector3.new(-1427, 7, -2792),
+            ["Magma Village"] = Vector3.new(-5247, 12, 8504),
+            ["Underwater City"] = Vector3.new(61163, 11, 1819),
+            ["Fountain City"] = Vector3.new(5127, 59, 4105),
+        },
+        World2 = {
+            ["Haunted Ship"] = Vector3.new(943, 125, 32887),
+            ["Dark Arena"] = Vector3.new(3940, 13, -3489),
+            ["Docks 2"] = Vector3.new(-28, 39, 2701),
+            ["Skull"] = Vector3.new(-2965, 115, -9972),
+            ["Doghouse"] = Vector3.new(-1984, 125, -98),
+            ["Lava"] = Vector3.new(-5224, 174, -5553),
+            ["Raid"] = Vector3.new(-6484, 85, -4872),
+            ["Snow"] = Vector3.new(1216, 429, -4652),
+            ["Colosseum"] = Vector3.new(-1826, 44, 1624),
+            ["Graveyard"] = Vector3.new(-5709, 126, -788),
+            ["Lab"] = Vector3.new(-5560, 224, -5895),
+            ["Mansion"] = Vector3.new(-510, 334, 595),
+            ["Docks 4"] = Vector3.new(-5798, 6, -5008),
+            ["Remote"] = Vector3.new(4780, 8, 2898),
+            ["Docks 1"] = Vector3.new(-934, 9, 1803),
+            ["Winter Castle"] = Vector3.new(5560, 28, -6372),
+            ["Cafe"] = Vector3.new(-375, 73, 366),
+            ["Docks 3"] = Vector3.new(-1956, 6, -2612),
+        },
+        World3 = {
+            ["Ice Cream Land"] = Vector3.new(-914, 59, -10876),
+            ["Hydra Town"] = Vector3.new(5293, 1005, 375),
+            ["Sea Castle"] = Vector3.new(-5498, 313, -2883),
+            ["Tiki Outpost"] = Vector3.new(-16453, 527, 421),
+            ["Turtle Mansion"] = Vector3.new(-12534, 331, -7834),
+            ["Great Tree"] = Vector3.new(4360, 565, -6146),
+            ["Turtle Mountain"] = Vector3.new(-12843, 844, -10703),
+            ["Haunted Castle"] = Vector3.new(-9502, 142, 5545),
+            ["Port"] = Vector3.new(-331, 20, 5557),
+            ["Peanut Land"] = Vector3.new(-2021, 9, -9957),
+            ["Turtle Entrance"] = Vector3.new(-10146, 331, -8325),
+            ["Hydra Arena"] = Vector3.new(5010, 173, -2004),
+            ["Chocolate Land"] = Vector3.new(365, 126, -12713),
+            ["Cake Land"] = Vector3.new(-2115, 70, -12119),
+            ["Turtle Center"] = Vector3.new(-12024, 331, -9170),
+        }
+    }
+
+    local PortalNextTry = 0
+    local PortalBusy = false
+
+    local function GetCurrentGateways()
+        if game.PlaceId == 2753915549 or game.PlaceId == 85211729168715 then
+            return GatewaysByWorld.World1
+        elseif game.PlaceId == 4442272183 or game.PlaceId == 79091703265657 then
+            return GatewaysByWorld.World2
+        elseif game.PlaceId == 7449423635 or game.PlaceId == 100117331123089 then
+            return GatewaysByWorld.World3
+        end
+        return nil
+    end
+
+    local function GetNearestGateway(targetPosition)
+        local gateways = GetCurrentGateways()
+        if not gateways then return nil, math.huge end
+
+        local nearestName = nil
+        local nearestDistance = math.huge
+
+        for name, position in pairs(gateways) do
+            local distance = (position - targetPosition).Magnitude
+            if distance < nearestDistance then
+                nearestDistance = distance
+                nearestName = name
+            end
+        end
+
+        return nearestName, nearestDistance
+    end
+
+    local function NormalizeGatewayText(value)
+        value = tostring(value or ""):lower()
+        value = value:gsub("<.->", "")
+        value = value:gsub("[%c]", " ")
+        value = value:gsub("%s+", " ")
+        value = value:match("^%s*(.-)%s*$") or ""
+        return value
+    end
+
+    local function MatchesDestination(object, expected)
+        if NormalizeGatewayText(object.Text) == expected then
+            return true
+        end
+        if Localizer and Localizer.getSource then
+            local ok, src = pcall(Localizer.getSource, object)
+            if ok and type(src) == "string" and NormalizeGatewayText(src) == expected then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function IsGuiVisible(object)
+        local current = object
+        while current do
+            if current:IsA("GuiObject") and not current.Visible then
+                return false
+            end
+            if (current:IsA("ScreenGui") or current:IsA("BillboardGui") or current:IsA("SurfaceGui"))
+                and not current.Enabled then
+                return false
+            end
+            current = current.Parent
+        end
+        return true
+    end
+
+    local function FindGatewayLabel(destination)
+        local expected = NormalizeGatewayText(destination)
+        local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not playerGui then return nil end
+
+        local found = nil
+        pcall(function()
+            for _, object in ipairs(playerGui:GetDescendants()) do
+                if (object:IsA("TextLabel") or object:IsA("TextButton"))
+                    and MatchesDestination(object, expected)
+                    and IsGuiVisible(object) then
+
+                    local clickable = object
+                    local parent = object.Parent
+                    while parent and parent ~= playerGui do
+                        if parent:IsA("TextButton") or parent:IsA("ImageButton") then
+                            clickable = parent
+                            break
+                        end
+                        parent = parent.Parent
+                    end
+
+                    found = clickable
+                    return
+                end
+            end
+        end)
+
+        return found
+    end
+
+    local function ClickGatewayLabel(button)
+        if not button or not button:IsA("GuiObject") or not IsGuiVisible(button) then
+            return false
+        end
+
+        local scroller = button:FindFirstAncestorOfClass("ScrollingFrame")
+        if scroller then
+            pcall(function()
+                local relY = button.AbsolutePosition.Y - scroller.AbsolutePosition.Y + scroller.CanvasPosition.Y
+                scroller.CanvasPosition = Vector2.new(scroller.CanvasPosition.X, math.max(0, relY - 20))
+            end)
+            task.wait(0.05)
+        end
+
+        if type(firesignal) == "function" then
+            pcall(firesignal, button.MouseButton1Click)
+            pcall(firesignal, button.Activated)
+        end
+        if type(getconnections) == "function" and IsGuiVisible(button) then
+            pcall(function()
+                for _, conn in ipairs(getconnections(button.MouseButton1Click)) do conn:Fire() end
+                for _, conn in ipairs(getconnections(button.Activated)) do conn:Fire() end
+            end)
+        end
+
+        -- Send a mouse click only if the menu remains open after signal dispatch.
+        task.wait(0.05)
+        if IsGuiVisible(button) then
+            local position = button.AbsolutePosition
+            local size = button.AbsoluteSize
+            if size.X > 0 and size.Y > 0 then
+                local inset = GuiService:GetGuiInset()
+                local x = position.X + size.X / 2 + inset.X
+                local y = position.Y + size.Y / 2 + inset.Y
+
+                VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+                task.wait(0.06)
+                VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+            end
+        end
+
+        return true
+    end
+
+    local function FindPortalFruit()
+        local character = LocalPlayer.Character
+        local backpack = LocalPlayer:FindFirstChild("Backpack")
+
+        for _, container in ipairs({ character, backpack }) do
+            if container then
+                for _, item in ipairs(container:GetChildren()) do
+                    if item:IsA("Tool")
+                        and item.ToolTip == "Blox Fruit"
+                        and RJR.IsPortalFruit(item) then
+                        local level = item:FindFirstChild("Level")
+                        if not level or level.Value >= 200 then
+                            return item
+                        end
+                    end
+                end
+            end
+        end
+
+        return nil
+    end
+
+    local function IsPortalCKnownOnCooldown(portalTool)
+        local ui = GetSkillUI()
+        if not ui or not portalTool then return false end
+        local holder = FindSkillHolder(ui, portalTool)
+        if not holder then return false end
+        local cFrame = holder:FindFirstChild("C")
+        if not cFrame or not cFrame:IsA("GuiObject") then return false end
+        return not SkillFrameReady(cFrame)
+    end
+
+    local function AutoPortalStep()
+        if not GravityState.ScriptAlive or not Settings.AutoPortal then return end
+        if PortalBusy or RJR.PortalTPActive or not AutoBountyArmed or ManualHopRequested or Settings.InfRange then return end
+        if FleeActive or RJR.VEscapeActive or GravityState.TeleportAttemptBusy or GravityState.FSequenceRunning or HopActive() then return end
+        if tick() < PortalNextTry or tick() - LastSkillCastTime < 0.5 then return end
+
+        local targetRoot = CurrentTargetRoot
+        local myRoot = GetHRP(LocalPlayer)
+        if not targetRoot or not targetRoot.Parent or not myRoot then return end
+
+        local distance = (targetRoot.Position - myRoot.Position).Magnitude
+        if distance < AutoPortalConfig.MinDistance then return end
+
+        local destination, nearestDist = GetNearestGateway(targetRoot.Position)
+        if not destination or nearestDist >= (distance - AutoPortalConfig.MinSaveDistance) then
+            return
+        end
+
+        local portalTool = FindPortalFruit()
+        if not portalTool then return end
+        if IsPortalCKnownOnCooldown(portalTool) then
+            PortalNextTry = tick() + 1.5
+            return
+        end
+
+        PortalBusy = true
+        RJR.PortalTPActive = true
+        LockWeapon("portal-tp", AutoPortalConfig.MenuWait + AutoPortalConfig.TeleportWait + 1)
+        StopTween()
+        NoclipStop()
+        SetCollide()
+        local myHum = GetHumanoid(LocalPlayer)
+        if myHum and myHum.Health > 0 then
+            pcall(function() myHum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+        end
+
+        -- Hold the character steady without anchoring it, so the Portal skill can still cast.
+        local holdConn = RunService.Heartbeat:Connect(function()
+            local root = GetHRP(LocalPlayer)
+            local hum = GetHumanoid(LocalPlayer)
+            if root then
+                StopTween()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
+            if hum then
+                hum:Move(Vector3.zero)
+            end
+        end)
+
+        local warped = false
+        local success, err = pcall(function()
+            if not EquipTool(portalTool) then
+                error("Cannot equip Portal")
+            end
+
+            task.wait(0.25)
+            if IsPortalCKnownOnCooldown(portalTool) then
+                error("Portal C is on cooldown")
+            end
+            SendSkillKey("C", AutoPortalConfig.SkillHold)
+
+            local label = nil
+            local deadline = tick() + AutoPortalConfig.MenuWait
+            while GravityState.ScriptAlive and not FleeActive and not RJR.VEscapeActive and tick() < deadline do
+                label = FindGatewayLabel(destination)
+                if label then break end
+                task.wait(0.2)
+            end
+
+            if not label then
+                error("Portal menu did not open or destination was not found: " .. destination)
+            end
+
+            local liveRoot = GetHRP(LocalPlayer)
+            local beforePos = liveRoot and liveRoot.Position or myRoot.Position
+            if not ClickGatewayLabel(label) then
+                error("Could not select Portal destination: " .. destination)
+            end
+
+            -- Wait for the character to finish teleporting before resuming movement.
+            local tpDeadline = tick() + AutoPortalConfig.TeleportWait
+            local nudged = false
+            while GravityState.ScriptAlive and not FleeActive and not RJR.VEscapeActive and tick() < tpDeadline do
+                local root = GetHRP(LocalPlayer)
+                if not root then
+                    break
+                end
+                if (root.Position - beforePos).Magnitude > 250 then
+                    warped = true
+                    break
+                end
+                -- Nudge forward slightly in case the Portal gateway ring opened directly in front.
+                if not nudged and tick() - (tpDeadline - AutoPortalConfig.TeleportWait) > 0.35 then
+                    nudged = true
+                    root.CFrame = root.CFrame * CFrame.new(0, 0, -3)
+                end
+                task.wait(0.1)
+            end
+        end)
+
+        if holdConn then
+            holdConn:Disconnect()
+        end
+
+        if not success then
+            warn("[AutoPortal] " .. tostring(err))
+        end
+
+        if success and warped then
+            RJR.LastTeleportAt = tick()
+            ChaseSample = nil
+            StopTween()
+        end
+        PortalNextTry = tick() + ((success and warped) and AutoPortalConfig.Cooldown or AutoPortalConfig.FailCooldown)
+        WeaponLockUntil = tick()
+        RJR.PortalTPActive = false
+        PortalBusy = false
+    end
+
+    task.spawn(function()
+        while GravityState.ScriptAlive and task.wait(0.4) do
+            if GravityState.ScriptAlive and Settings.AutoPortal then
+                SafeCall(AutoPortalStep)
+            end
+        end
+    end)
+end)()
 
 local AttackState = {
     FoundRemote = nil,
@@ -4376,7 +4508,7 @@ end
 
 task.spawn(function()
     while GravityState.ScriptAlive do
-        if not Settings.FastAttack or FleeActive then
+        if not Settings.FastAttack then
             task.wait(0.2)
             continue
         end
@@ -4424,7 +4556,7 @@ end
 
 task.spawn(function()
     while GravityState.ScriptAlive do
-        if not Settings.FruitM1 or FleeActive then
+        if not Settings.FruitM1 then
             task.wait(0.3)
             continue
         end
@@ -4463,7 +4595,7 @@ end)
 
 task.spawn(function()
     while GravityState.ScriptAlive do
-        if not Settings.VoidFruitM1 or FleeActive then
+        if not Settings.VoidFruitM1 then
             task.wait(0.3)
             continue
         end
@@ -4554,12 +4686,12 @@ task.spawn(function()
         task.wait(1)
     end
     while GravityState.ScriptAlive do
-        if not Settings.Dragonstorm or FleeActive or ManualHopRequested then
+        if not Settings.Dragonstorm or ManualHopRequested then
             task.wait(0.25)
             continue
         end
         task.wait()
-        if not GravityState.ScriptAlive or FleeActive or ManualHopRequested or not Settings.Dragonstorm or IsWeaponLocked() then continue end
+        if not GravityState.ScriptAlive or ManualHopRequested or not Settings.Dragonstorm or IsWeaponLocked() then continue end
         local char = LocalPlayer.Character
         local tool = char and char:FindFirstChildOfClass("Tool")
         if not tool or tool.Name ~= "Dragonstorm" then
@@ -5489,7 +5621,7 @@ task.spawn(function()
         end
 
         if not ChaseActive then StartChase() end
-        if FleeActive then UpdateAimTarget(); return end
+        if FleeActive or RJR.VEscapeActive or RJR.PortalTPActive then UpdateAimTarget(); return end
 
         if CurrentTarget then
             Stay:UpdateEngagement(CurrentTarget)
@@ -6007,7 +6139,6 @@ local function LoadConfig(silent)
         Settings.ConfigVersion = 2
     end
     Settings.FPSCap = Stay.Performance:NormalizeCap(Settings.FPSCap)
-    Stay.Performance:SetPvPStabilizer(Settings.PvPFPSStabilizer ~= false)
     Stay.Performance:SetMode(Settings.FPSBoost == true, Settings.UltraFixLag == true)
     Stay.Performance:ApplyFPSCap(Settings.FPSCap, false)
     Stay.Performance:Set3DRenderDisabled(Settings.Disable3DRender == true)
@@ -6122,7 +6253,6 @@ task.spawn(function()
         ApplyConfigTable(InjectedConfig)
     end
     Settings.FPSCap = Stay.Performance:NormalizeCap(Settings.FPSCap)
-    Stay.Performance:SetPvPStabilizer(Settings.PvPFPSStabilizer ~= false)
     Stay.Performance:SetMode(Settings.FPSBoost == true, Settings.UltraFixLag == true)
     Stay.Performance:ApplyFPSCap(Settings.FPSCap, false)
     Stay.Performance:Set3DRenderDisabled(Settings.Disable3DRender == true)
@@ -6181,7 +6311,8 @@ function GravityState.Shutdown()
     GravityState.TeleportRecoveryInProgress = false
     GravityState.FSequenceRunning = false
     FleeActive = false
-    GravityState.FleeActive = false
+    RJR.VEscapeActive = false
+    RJR.PortalTPActive = false
     ManualHopRequested = false
     DeathHopRequested = false
     HopPhase = "idle"
@@ -6192,6 +6323,7 @@ function GravityState.Shutdown()
     Settings.FruitM1 = false
     Settings.VoidFruitM1 = false
     Settings.Dragonstorm = false
+    Settings.AutoPortal = false
     Settings.InfRange = false
     Settings.AutoHaki = false
     Settings.AutoKen = false
@@ -6256,9 +6388,6 @@ function SylPhinBridge.Get(flag)
     if key == "FPSCap" then return Stay.Performance:NormalizeCap(Settings.FPSCap) end
     if key == "UI_Scale" then return math.clamp(tonumber(Settings.UI_Scale) or 100, 50, 130) end
     if key == "Theme" then return Settings.Theme or "Abyss" end
-    if key == "AutoEscapePortal" or key == "PvPFPSStabilizer" then
-        return Settings[key] ~= false
-    end
     if key == "UI_Island" or key == "UI_IslandAuto" or key == "UI_Anim" or key == "UI_Orb" then
         if Settings[key] == nil then return true end
     end
@@ -6441,8 +6570,6 @@ function SylPhinBridge.Set(flag, value)
         ApplyPlayerRange(value)
     elseif flag == "HopBountyRange" then
         ApplyBountyRange(value)
-    elseif flag == "PvPFPSStabilizer" then
-        Stay.Performance:SetPvPStabilizer(value ~= false)
     elseif flag == "FPSBoost" or flag == "UltraFixLag" then
         Stay.Performance:SetMode(Settings.FPSBoost == true, Settings.UltraFixLag == true)
         if flag == "UltraFixLag" then
@@ -6542,8 +6669,10 @@ task.spawn(function()
             local state, status = "Idle", T("Auto Bounty off")
             if LastCaughtError and string.find(string.lower(LastCaughtError), "risk") then
                 state, status = "Risk", tostring(LastCaughtError)
+            elseif RJR.VEscapeActive then
+                state, status = "Fleeing", T("Escaping Portal dimension")
             elseif FleeActive then
-                state, status = "Fleeing", T(Stay.EscapingPortal and "Escaping Portal dimension" or "Escaping low health")
+                state, status = "Fleeing", T("Escaping low health")
             elseif HopPhase and HopPhase ~= "idle" then
                 state, status = "Hopping", T("Hopping to another server")
             elseif AutoBountyArmed and Settings.InfRange then
@@ -10860,6 +10989,8 @@ local VI_DICTIONARY = {
     ["Reach far targets"] = "Tiếp cận mục tiêu ở khoảng cách xa",
     ["Instant teleport"] = "Dịch chuyển tức thời (Gravity F)",
     ["Instant TP on far targets"] = "Dịch chuyển ngay tới mục tiêu ở xa",
+    ["Auto Portal"] = "Tự động Portal",
+    ["Automatically use Portal gateways when they save travel distance"] = "Tự động dùng cổng Portal khi giúp rút ngắn quãng đường truy đuổi",
     ["Inf Range"] = "Tầm đánh vô hạn (Inf Range)",
     ["DragonHeart only on mobile"] = "Trên điện thoại chỉ hỗ trợ DragonHeart",
     ["DragonHeart or Eclaw"] = "Sử dụng DragonHeart hoặc Electric Claw",
@@ -10883,9 +11014,7 @@ local VI_DICTIONARY = {
     ["Survival"] = "Sinh Tồn",
     ["Escape when in danger"] = "Tự thoát hiểm khi máu thấp",
     ["Auto Flee"] = "Tự động bay trốn",
-    ["Flies up when health is low"] = "Bay lên cao và chờ hồi đầy máu khi máu thấp",
-    ["Auto Escape Portal"] = "Tự thoát chiêu Portal địch",
-    ["Escapes enemy Portal rift/trap to heal when HP is low"] = "Tự thoát không gian/cổng Portal địch để hồi máu khi yếu máu",
+    ["Flies up when health is low"] = "Bay lên cao khi máu xuống dưới ngưỡng",
     ["Flee HP Threshold (%)"] = "Ngưỡng máu bay trốn (%)",
 
     ["PLAYERS"] = "NGƯỜI CHƠI TRONG SERVER",
@@ -10936,8 +11065,6 @@ local VI_DICTIONARY = {
     ["FPS boost"] = "Tăng FPS (Giảm đồ họa)",
     ["Simplifies map and effects"] = "Tối giản bản đồ và hiệu ứng kỹ năng",
     ["Disables shadows, post-effects and skill particles"] = "Tắt bóng đổ, hiệu ứng ánh sáng và hạt chiêu thức",
-    ["PvP FPS Stabilizer"] = "Ổn định FPS khi PvP",
-    ["Blocks PvP skill VFX spikes, camera shake & damage popups"] = "Chặn giật lag chiêu thức PvP, rung màn hình và số sát thương",
     ["Ultra Fix Lag (Mobile / Emulator)"] = "Siêu Giảm Lag (Mobile / Máy ảo)",
     ["Strips mesh textures, accessories and skill audio"] = "Xóa vân bề mặt, ẩn phụ kiện và tắt âm thanh chiêu",
     ["FPS Cap / Unlock"] = "Giới hạn / Mở khóa FPS",
@@ -11066,7 +11193,7 @@ local STATE_LABELS_VI = {
 local STATUS_EN_TO_VI = {
     ["Auto Bounty off"] = "Auto Bounty đang tắt",
     ["Escaping low health"] = "Đang bay trốn do máu thấp",
-    ["Escaping Portal dimension"] = "Đang thoát không gian Portal",
+    ["Escaping Portal dimension"] = "Đang thoát khỏi không gian Portal",
     ["Hopping to another server"] = "Đang đổi sang server khác",
     ["Inf Range"] = "Tầm đánh vô hạn (Inf Range)",
     ["Searching for targets"] = "Đang tìm mục tiêu",
@@ -11431,6 +11558,7 @@ do
     Toggle(section, "GravityF", "Instant teleport", "Instant TP on far targets", false, function(value)
         UI.SetLocked("HoldWeapon", value == true)
     end)
+    Toggle(section, "AutoPortal", "Auto Portal", "Automatically use Portal gateways when they save travel distance")
     Toggle(section, "InfRange", "Inf Range", MOBILE and "DragonHeart only on mobile" or "DragonHeart or Eclaw")
     Dropdown(section, "InfRangeMode", "Inf Range mode",
         MOBILE and { "DragonHeart", "Electric Claw (PC only)", "Both (PC only)" } or { "Both", "DragonHeart", "Electric Claw" })
@@ -11452,7 +11580,6 @@ end
 do
     local section = BountyTab:AddSection({ Name = "Survival", Desc = "Escape when in danger", Icon = "eye" })
     Toggle(section, "AutoFlee", "Auto Flee", "Flies up when health is low")
-    Toggle(section, "AutoEscapePortal", "Auto Escape Portal", "Escapes enemy Portal rift/trap to heal when HP is low")
     Slider(section, "AutoFleeHP", "Flee HP Threshold (%)", 1, 100, 1, 30)
 end
 
@@ -11599,7 +11726,6 @@ do
 
     local performance = ServerTab:AddSection({ Name = "Performance", Desc = "FPS optimization for Mobile, PC & Emulator", Icon = "sliders-horizontal" })
     Toggle(performance, "WaterWalk", "Water walk", "Protects chase and Soru over water")
-    Toggle(performance, "PvPFPSStabilizer", "PvP FPS Stabilizer", "Blocks PvP skill VFX spikes, camera shake & damage popups")
     Toggle(performance, "FPSBoost", "FPS boost", "Disables shadows, post-effects and skill particles")
     Toggle(performance, "UltraFixLag", "Ultra Fix Lag (Mobile / Emulator)", "Strips mesh textures, accessories and skill audio", false, function(value)
         Window.SetLite(value == true or Get("UI_Anim") == false)
