@@ -1328,9 +1328,12 @@ local Aim = {
     Pos = nil,
     Part = nil,
     Position = nil,
+    LookDir = nil,
     LiveRootPos = nil,
     LiveInGunRange = false,
     LiveHitTable = { nil },
+    ToolRemotes = setmetatable({}, { __mode = "k" }),
+    RegisteredTools = setmetatable({}, { __mode = "k" }),
     EdgeUntil = 0,
     MouseHookInstalled = false,
     GameHookReady = false,
@@ -1340,17 +1343,41 @@ local Aim = {
     MouseGame = nil
 }
 
--- Tạo CFrame chuẩn có cả Position lẫn LookVector hướng xuyên qua tâm mục tiêu (giúp 100% chiêu đọc Mouse.Hit.LookVector lao thẳng vào địch thay vì lệch hướng Bắc)
+-- Đăng ký sẵn toàn bộ RemoteEvent / UnreliableRemoteEvent (kể cả lồng bên trong thư mục con của Tool) 1 lần duy nhất mỗi vũ khí
+function Aim:RegisterTool(tool)
+    if typeof(tool) ~= "Instance" or not tool:IsA("Tool") then return end
+    if self.RegisteredTools[tool] then return end
+    self.RegisteredTools[tool] = true
+    for _, desc in ipairs(tool:GetDescendants()) do
+        if desc:IsA("RemoteEvent") or desc:IsA("UnreliableRemoteEvent") then
+            self.ToolRemotes[desc] = true
+        end
+    end
+    tool.DescendantAdded:Connect(function(desc)
+        if desc:IsA("RemoteEvent") or desc:IsA("UnreliableRemoteEvent") then
+            self.ToolRemotes[desc] = true
+        end
+    end)
+end
+
+-- Tạo CFrame chuẩn có cả Position lẫn LookVector hướng xuyên qua tâm mục tiêu (giúp 100% chiêu đọc Mouse.Hit.LookVector & hướng bay lao thẳng vào địch)
 function Aim:BuildHitCF(predPos, myRoot)
-    if not predPos then return nil end
+    if not predPos then
+        self.LookDir = nil
+        return nil
+    end
     local origin = (myRoot and myRoot.Position)
         or (Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.Position)
     if origin then
         local delta = predPos - origin
-        if delta.Magnitude >= 0.5 then
-            return CFrame.lookAt(predPos, predPos + delta.Unit)
+        local mag = delta.Magnitude
+        if mag >= 0.5 then
+            local unit = delta / mag
+            self.LookDir = unit
+            return CFrame.lookAt(predPos, predPos + unit)
         end
     end
+    self.LookDir = nil
     return CFrame.new(predPos)
 end
 
@@ -1587,6 +1614,7 @@ local function EquipTool(tool)
     local char = SyncLocalCharCache()
     local hum = LocalCharCache.Hum
     if not hum or hum.Health <= 0 or hum.Sit or not tool then return false end
+    Aim:RegisterTool(tool)
     if tool.Parent == char then return true end
     pcall(CallHumanoidEquip, hum, tool)
     if tool.Parent == char then return true end
@@ -2070,6 +2098,7 @@ local function UpdateAimTarget()
         Aim.Part = nil
         Aim.Pos = nil
         Aim.Position = nil
+        Aim.LookDir = nil
         Aim.LiveRootPos = nil
         Aim.LiveHitTable[1] = nil
         Aim.LiveInGunRange = false
@@ -2078,25 +2107,54 @@ end
 
 local function InstallMouseModuleHook()
     if Aim.MouseHookInstalled then return true end
-    if type(getrawmetatable) ~= "function" or type(setreadonly) ~= "function" then return false end
+    if type(getrawmetatable) ~= "function" then return false end
     local mod = ReplicatedStorage:FindFirstChild("Mouse")
     if not mod then return false end
     local okRequire, mouseMod = pcall(require, mod)
     if not okRequire or type(mouseMod) ~= "table" then return false end
     local ok = pcall(function()
-        local store = { Hit = rawget(mouseMod, "Hit"), Target = rawget(mouseMod, "Target") }
-        local mt = getrawmetatable(mouseMod) or {}
-        setreadonly(mt, false)
+        local mt = getrawmetatable(mouseMod)
+        if not mt then
+            mt = {}
+            setmetatable(mouseMod, mt)
+        end
+        if type(setreadonly) == "function" then pcall(setreadonly, mt, false) end
+        -- Bắt buộc giữ lại origIndex của ReplicatedStorage.Mouse để UnitRay / Origin / X / Y / Icon / Button1Down không bao giờ bị nil làm gãy LocalScript vũ khí
+        local origIndex = mt.__index
+        local store = {
+            Hit = rawget(mouseMod, "Hit"),
+            Target = rawget(mouseMod, "Target"),
+            Index = origIndex
+        }
         rawset(mouseMod, "Hit", nil)
         rawset(mouseMod, "Target", nil)
         mt.__index = function(self, key)
-            if Aim.Position then
-                if key == "Hit" then return Aim.Pos or CFrame.new(Aim.Position) end
+            local targetPos = Aim.Position
+            if targetPos and CurrentTargetRoot and Settings.AutoBounty and not FleeActive then
+                if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
                 if key == "Target" and Aim.Part then return Aim.Part end
+                if key == "UnitRay" or key == "Origin" or key == "Direction" then
+                    local cam = Workspace.CurrentCamera
+                    local camPos = cam and cam.CFrame.Position
+                    if camPos then
+                        local dir = targetPos - camPos
+                        if dir.Magnitude > 0.001 then
+                            if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
+                            if key == "Origin" then return CFrame.new(camPos) end
+                            if key == "Direction" then return dir.Unit end
+                        end
+                    end
+                end
             end
             local value = rawget(self, key)
             if value ~= nil then return value end
-            return store[key]
+            if store[key] ~= nil then return store[key] end
+            if type(origIndex) == "function" then
+                return origIndex(self, key)
+            elseif type(origIndex) == "table" then
+                return origIndex[key]
+            end
+            return nil
         end
         mt.__newindex = function(self, key, value)
             if key == "Hit" or key == "Target" then
@@ -2105,7 +2163,7 @@ local function InstallMouseModuleHook()
                 rawset(self, key, value)
             end
         end
-        setreadonly(mt, true)
+        if type(setreadonly) == "function" then pcall(setreadonly, mt, true) end
         Aim.MouseMod = mouseMod
         Aim.MouseStore = store
         Aim.MouseMT = mt
@@ -2116,68 +2174,84 @@ end
 
 local function InstallGameMouseHook()
     if Aim.GameHookReady then return true end
-    if type(getrawmetatable) ~= "function" or type(newcclosure) ~= "function" then return false end
     local mouse = LocalPlayer:GetMouse()
     if not mouse then return false end
+    local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
+    local wrap = type(newcclosure) == "function" and newcclosure or function(f) return f end
+
+    local oldIndex
+    local indexHook = wrap(function(self, key)
+        if self == mouse and not isCaller() then
+            local targetPos = Aim.Position
+            if targetPos and CurrentTargetRoot and Settings.AutoBounty and not FleeActive then
+                if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
+                if key == "Target" then return Aim.Part end
+                local cam = Workspace.CurrentCamera
+                local camPos = cam and cam.CFrame.Position or nil
+                if camPos then
+                    local dir = targetPos - camPos
+                    if dir.Magnitude > 0.001 then
+                        if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
+                        if key == "Origin" then return CFrame.new(camPos) end
+                        if key == "Direction" then return dir.Unit end
+                    end
+                end
+            end
+        end
+        return oldIndex(self, key)
+    end)
+
+    -- Ưu tiên hookmetamethod cấp C (chuẩn executor hiện đại, không xung đột fastcall metatable)
+    if type(hookmetamethod) == "function" then
+        local okH, prev = pcall(hookmetamethod, game, "__index", indexHook)
+        if okH and type(prev) == "function" then
+            oldIndex = prev
+            Aim.MouseGame = mouse
+            Aim.GameHookReady = true
+            return true
+        end
+    end
+
+    if type(getrawmetatable) ~= "function" or type(setreadonly) ~= "function" then return false end
     local gmt = getrawmetatable(game)
     if not gmt then return false end
-    local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
     local ok = pcall(function()
         setreadonly(gmt, false)
-        local oldIndex = gmt.__index
-        if type(oldIndex) == "function" then
-            gmt.__index = newcclosure(function(self, key)
-                local targetPos = Aim.Position
-                if targetPos and self == mouse and not isCaller() then
-                    if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
-                    if key == "Target" then return Aim.Part end
-                    local cam = Workspace.CurrentCamera
-                    local camPos = cam and cam.CFrame.Position or nil
-                    if camPos then
-                        local dir = targetPos - camPos
-                        if dir.Magnitude > 0.001 then
-                            if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
-                            if key == "Origin" then return CFrame.new(camPos) end
-                            if key == "Direction" then return dir.Unit end
-                        end
-                    end
-                end
-                return oldIndex(self, key)
-            end)
-        else
-            gmt.__index = newcclosure(function(self, key)
-                local targetPos = Aim.Position
-                if targetPos and self == mouse and not isCaller() then
-                    if key == "Hit" then return Aim.Pos or CFrame.new(targetPos) end
-                    if key == "Target" then return Aim.Part end
-                    local cam = Workspace.CurrentCamera
-                    local camPos = cam and cam.CFrame.Position or nil
-                    if camPos then
-                        local dir = targetPos - camPos
-                        if dir.Magnitude > 0.001 then
-                            if key == "UnitRay" then return Ray.new(camPos, dir.Unit) end
-                            if key == "Origin" then return CFrame.new(camPos) end
-                            if key == "Direction" then return dir.Unit end
-                        end
-                    end
-                end
-                return oldIndex and oldIndex[key] or nil
-            end)
+        local prev = gmt.__index
+        if type(prev) == "function" then
+            oldIndex = prev
+            gmt.__index = indexHook
         end
         setreadonly(gmt, true)
-        Aim.MouseGame = mouse
-        Aim.GameHookReady = true
+        if oldIndex then
+            Aim.MouseGame = mouse
+            Aim.GameHookReady = true
+        end
     end)
-    return ok
+    return ok and Aim.GameHookReady
 end
 
--- Skill aim traffic throttle (30Hz) to prevent network queue congestion on high FPS
+-- Skill aim traffic throttle (35Hz) + 3-Layer Silent Aim
 local SkillSendOnCast
 do
     local function RJRInstallNamecall(hookFn, setOld)
         if type(getnamecallmethod) ~= "function" then return nil end
         local wrap = type(newcclosure) == "function" and newcclosure or function(f) return f end
         local hooked = wrap(hookFn)
+        local function selfTest()
+            return pcall(function() return game:GetService("Players") end)
+        end
+
+        -- Ưu tiên hookmetamethod trước để bảo toàn L->namecall cấp C trên mọi executor
+        if type(hookmetamethod) == "function" then
+            local ok, prev = pcall(hookmetamethod, game, "__namecall", hooked)
+            if ok and type(prev) == "function" then
+                setOld(prev)
+                if selfTest() then return "hookmetamethod" end
+                pcall(hookmetamethod, game, "__namecall", prev)
+            end
+        end
+
         local mt
         if type(getrawmetatable) == "function" then
             pcall(function() mt = getrawmetatable(game) end)
@@ -2190,9 +2264,6 @@ do
             elseif not writable and type(make_readonly) == "function" then
                 pcall(make_readonly, mt)
             end
-        end
-        local function selfTest()
-            return pcall(function() return game:GetService("Players") end)
         end
         local old
         if mt then pcall(function() old = rawget(mt, "__namecall") end) end
@@ -2209,14 +2280,6 @@ do
                 pcall(function() rawset(mt, "__namecall", old) end)
                 setWritable(false)
                 return nil
-            end
-        end
-        if type(hookmetamethod) == "function" then
-            local ok, prev = pcall(hookmetamethod, game, "__namecall", hooked)
-            if ok and type(prev) == "function" then
-                setOld(prev)
-                if selfTest() then return "hookmetamethod" end
-                pcall(hookmetamethod, game, "__namecall", prev)
             end
         end
         return nil
@@ -2303,9 +2366,34 @@ do
     local SkillSend = { Interval = 1 / 35, Last = setmetatable({}, { __mode = "k" }), Seen = 0, Misses = 0, Mode = "none" }
     local isCaller = type(checkcaller) == "function" and checkcaller or function() return false end
     local shootGunEvent = Net and Net:FindFirstChild("RE/ShootGunEvent")
-    local dummyRE = Instance.new("RemoteEvent")
-    local rawFireServer = dummyRE.FireServer
-    dummyRE:Destroy()
+    local toolRemotes = Aim.ToolRemotes
+
+    -- Đăng ký tự động bằng sự kiện cho toàn bộ Tool trong Character & Backpack (0 vòng lặp quét ngầm, 0 truy cập self.Parent bên trong __namecall)
+    local BoundContainers = setmetatable({}, { __mode = "k" })
+    local function WatchToolContainer(container)
+        if not container or BoundContainers[container] then return end
+        BoundContainers[container] = true
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") then Aim:RegisterTool(item) end
+        end
+        container.ChildAdded:Connect(function(item)
+            if item:IsA("Tool") then Aim:RegisterTool(item) end
+        end)
+    end
+
+    if LocalPlayer.Character then WatchToolContainer(LocalPlayer.Character) end
+    WatchToolContainer(LocalPlayer:FindFirstChild("Backpack"))
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        WatchToolContainer(char)
+        task.defer(function()
+            WatchToolContainer(LocalPlayer:FindFirstChild("Backpack"))
+        end)
+    end)
+    LocalPlayer.ChildAdded:Connect(function(child)
+        if child.Name == "Backpack" then
+            WatchToolContainer(child)
+        end
+    end)
 
     if not shootGunEvent then
         task.spawn(function()
@@ -2322,20 +2410,82 @@ do
     local oldNamecall
     local function namecallHook(self, ...)
         if not isCaller() and getnamecallmethod() == "FireServer" then
-            -- Auto-hit 100% đạn Súng qua RE/ShootGunEvent (rawequal & rawFireServer an toàn tuyệt đối cho L->namecall)
-            -- Các Remote vũ khí khác giữ nguyên Vector3 hướng/tầm kẹp/tia mặt đất chuẩn mà LocalScript vũ khí đã tính từ Mouse.Hit (Aim:BuildHitCF)
-            if shootGunEvent
-                and rawequal(self, shootGunEvent)
-                and Aim.Position ~= nil
+            local aimPos = Aim.Position
+            local activeAim = aimPos ~= nil
                 and CurrentTargetRoot ~= nil
                 and Settings.AutoBounty
                 and not FleeActive
-                and Aim.LiveInGunRange
-                and Aim.LiveRootPos then
-                return rawFireServer(self, Aim.LiveRootPos, Aim.LiveHitTable)
+
+            -- 1. Auto-hit 100% mọi đạn & chiêu Súng qua RE/ShootGunEvent
+            if activeAim and shootGunEvent and rawequal(self, shootGunEvent) and Aim.LiveInGunRange and Aim.LiveRootPos then
+                return oldNamecall(self, Aim.LiveRootPos, Aim.LiveHitTable)
             end
 
-            if select("#", ...) == 1 and typeof((...)) == "Vector3" and tostring(self) == "RemoteEvent" then
+            -- 2. Silent Aim cho toàn bộ Remote của vũ khí (bắt trọn cả các chiêu rework dùng ViewportPointToRay không qua GetMouse)
+            if toolRemotes[self] then
+                SkillSend.Seen = SkillSend.Seen + 1
+                local nArgs = select("#", ...)
+                if nArgs >= 1 then
+                    local arg1 = (...)
+                    local t1 = typeof(arg1)
+                    if t1 == "Vector3" then
+                        if nArgs == 1 and tostring(self) == "RemoteEvent" then
+                            local now = os.clock()
+                            if now >= (Aim.EdgeUntil or 0) then
+                                local last = SkillSend.Last[self]
+                                if last and now - last < SkillSend.Interval then
+                                    return nil
+                                end
+                            end
+                            SkillSend.Last[self] = now
+                        end
+                        if activeAim then
+                            local mag = arg1.Magnitude
+                            -- Phân biệt chính xác tọa độ thế giới (mag > 5) với vector hướng đơn vị (0.05 < mag <= 3.5 như LeftClickRemote)
+                            local newVec = nil
+                            if mag > 5 and mag < 1e7 then
+                                newVec = aimPos
+                            elseif mag > 0.05 and mag <= 3.5 and Aim.LookDir then
+                                newVec = Aim.LookDir * mag
+                            end
+                            if newVec then
+                                if nArgs == 1 then
+                                    return oldNamecall(self, newVec)
+                                end
+                                return oldNamecall(self, newVec, select(2, ...))
+                            end
+                        end
+                    elseif t1 == "CFrame" and activeAim and Aim.Pos then
+                        if nArgs == 1 then
+                            return oldNamecall(self, Aim.Pos)
+                        end
+                        return oldNamecall(self, Aim.Pos, select(2, ...))
+                    elseif t1 == "string" and nArgs >= 2 and activeAim then
+                        local arg2 = select(2, ...)
+                        local t2 = typeof(arg2)
+                        if t2 == "Vector3" then
+                            local mag2 = arg2.Magnitude
+                            local newVec2 = nil
+                            if mag2 > 5 and mag2 < 1e7 then
+                                newVec2 = aimPos
+                            elseif mag2 > 0.05 and mag2 <= 3.5 and Aim.LookDir then
+                                newVec2 = Aim.LookDir * mag2
+                            end
+                            if newVec2 then
+                                if nArgs == 2 then
+                                    return oldNamecall(self, arg1, newVec2)
+                                end
+                                return oldNamecall(self, arg1, newVec2, select(3, ...))
+                            end
+                        elseif t2 == "CFrame" and Aim.Pos then
+                            if nArgs == 2 then
+                                return oldNamecall(self, arg1, Aim.Pos)
+                            end
+                            return oldNamecall(self, arg1, Aim.Pos, select(3, ...))
+                        end
+                    end
+                end
+            elseif select("#", ...) == 1 and typeof((...)) == "Vector3" and tostring(self) == "RemoteEvent" then
                 SkillSend.Seen = SkillSend.Seen + 1
                 local now = os.clock()
                 if now >= (Aim.EdgeUntil or 0) then
@@ -2361,6 +2511,7 @@ do
 end
 
 local function InstallAimHooks(tool)
+    if tool then Aim:RegisterTool(tool) end
     SafeCall(SkillSendOnCast, tool)
     SafeCall(InstallGameMouseHook)
     if SafeCall(InstallMouseModuleHook) then return end
@@ -2390,8 +2541,8 @@ local RJR = {
     SnapDist = 115,
     PredictLead = 0.21,
     TweenSpeed = 325,
-    OffsetRadius = 10.5,
-    OffsetRefresh = 0.15,
+    OffsetRadius = 19.5,
+    OffsetRefresh = 0.14,
     TweenRefreshDist = 3,
     VEscapeActive = false,
     PortalTPActive = false,
@@ -2910,53 +3061,47 @@ do
         NoclipStart()
     end
 
-    local CombatVerticalY = 8
+    local CombatVerticalY = 23
+    local HighBandToggle = false
     local LastCombatHP = nil
     local HurtEvadeUntil = 0
-    local HurtEvadeCooldownUntil = 0
 
     local function RandomOffset()
         local now = tick()
         local myHum = GetHumanoid(LocalPlayer)
         local tookHit = false
         if myHum then
-            -- Chỉ kích hoạt né thoát đòn khi mất máu thật (> 2.2% MaxHP ~ 300 máu), bỏ qua sát thương đốt/aura nhỏ để không bị văng lên cao mất tầm đánh M1
-            local hitThreshold = math.max((myHum.MaxHealth or 13500) * 0.022, 220)
+            -- Vừa mất máu thực (> 1.4% MaxHP ~ 190 máu) thì giật đảo 180 độ thoát chuỗi đòn địch ngay lập tức
+            local hitThreshold = math.max((myHum.MaxHealth or 13500) * 0.014, 175)
             if LastCombatHP and (LastCombatHP - myHum.Health) >= hitThreshold then
                 tookHit = true
-                if now >= HurtEvadeCooldownUntil then
-                    HurtEvadeUntil = now + 0.28
-                    HurtEvadeCooldownUntil = now + 0.95
-                end
+                HurtEvadeUntil = now + 0.42
             end
             LastCombatHP = myHum.Health
         end
 
         if tookHit or now >= NextOffsetRefresh then
-            -- Vừa trúng đòn thật thì giật đảo góc 150-210 độ vòng ra sau lưng địch để cắt chuỗi combo
-            local stepAng = tookHit and Random:NextNumber(2.6, 3.65) or Random:NextNumber(1.45, 2.75)
+            local stepAng = tookHit and Random:NextNumber(2.65, 3.65) or Random:NextNumber(1.85, 3.35)
             OffsetAngle = OffsetAngle + stepAng
-            if Settings.FastAttack then
-                CombatVerticalY = (CombatVerticalY > 0) and Random:NextNumber(-4.5, -1.5) or Random:NextNumber(5.5, 9.5)
-            else
-                CombatVerticalY = (CombatVerticalY > 0) and Random:NextNumber(-6.0, -2.5) or Random:NextNumber(9.0, 14.5)
-            end
+            HighBandToggle = not HighBandToggle
+            -- Luôn lượn ở tầng không an toàn Y +19..+31 phía trên đầu địch khi không bấm skill (ngoài tầm M1 14-18 studs & AoE mặt đất của địch, nhưng vẫn nằm trọn trong tầm FastAttack 58 studs của mình)
+            CombatVerticalY = HighBandToggle and Random:NextNumber(19.0, 24.0) or Random:NextNumber(25.0, 31.0)
             NextOffsetRefresh = now + RJR.OffsetRefresh
         end
 
-        -- Ưu tiên 1: Đang nạp/xả chiêu VÀ suốt 0.26s sau khi nhả phím (kể cả chiêu cuối combo) -> giữ ép sát 3.5 studs cho hitbox ăn trọn sát thương trên server
-        local casting = SkillHolding or ((now - LastSkillCastTime) < 0.26)
+        -- Ưu tiên 1: Đang nạp/xả chiêu VÀ suốt 0.24s sau khi nhả phím -> lao thẳng xuống ép sát 3.5 studs vào tâm đón đầu để nổ trọn 100% sát thương
+        local casting = SkillHolding or ((now - LastSkillCastTime) < 0.24)
         if casting then
-            return Vector3.new(math.cos(OffsetAngle) * 3.5, 2.2, math.sin(OffsetAngle) * 3.5), true, false
+            return Vector3.new(math.cos(OffsetAngle) * 3.5, 2.0, math.sin(OffsetAngle) * 3.5), true, false
         end
 
-        -- Ưu tiên 2: Vừa trúng đòn nặng -> nhích thoát ngắn 0.28s rồi lao vào trả đòn ngay
+        -- Ưu tiên 2: Vừa trúng đòn -> bật vọt ra bán kính 25, Y +34 (~42 studs, cắt đứt 100% combo địch mà FastAttack 58 studs của mình vẫn đánh tới)
         if now < HurtEvadeUntil then
-            return Vector3.new(math.cos(OffsetAngle) * 14.5, 18 + math.sin(now * 6) * 2.5, math.sin(OffsetAngle) * 14.5), false, true
+            return Vector3.new(math.cos(OffsetAngle) * 25.0, 33.5 + math.sin(now * 6) * 3.0, math.sin(OffsetAngle) * 25.0), false, true
         end
 
-        -- Ưu tiên 3: Quỹ đạo lượn 3D luôn nằm trọn trong tầm server kiểm tra RE/RegisterHit (~12-14.3 studs) để 100% nhát chém M1 nổ dame thật
-        local radius = RJR.SkillsEmpty and (Settings.FastAttack and 11.5 or 15.5) or RJR.OffsetRadius
+        -- Ưu tiên 3: Hit-and-Run trên cao (~31-35 studs 3D): địch dưới đất vung M1/chiêu toàn hụt, còn mình vẫn bào máu & phá Ken liên tục từ trên không
+        local radius = RJR.SkillsEmpty and 22.0 or RJR.OffsetRadius
         return Vector3.new(math.cos(OffsetAngle) * radius, CombatVerticalY, math.sin(OffsetAngle) * radius), false, false
     end
 
@@ -2965,11 +3110,11 @@ do
         CooldownUntil = 0,
         Goal = nil,
         SideFlip = 1,
-        Range = 215,
-        Duration = 0.44,
-        Cooldown = 0.50,
-        SideDist = 88,
-        UpDist = 70
+        Range = 125,
+        Duration = 0.28,
+        Cooldown = 0.80,
+        SideDist = 44,
+        UpDist = 34
     }
 
     do
@@ -3156,7 +3301,7 @@ do
             end
             FXDodge.SideFlip = -FXDodge.SideFlip
             local side = Vector3.new(-flat.Z, 0, flat.X) * FXDodge.SideFlip
-            local dodgePos = myHRP.Position + side * FXDodge.SideDist + flat * 26 + Vector3.new(0, FXDodge.UpDist, 0)
+            local dodgePos = myHRP.Position + side * FXDodge.SideDist + flat * 14 + Vector3.new(0, FXDodge.UpDist, 0)
 
             FXDodge.Goal = RJR:SafeGoal(myHRP.CFrame.Rotation + dodgePos, false)
             FXDodge.Until = now + FXDodge.Duration
@@ -3298,19 +3443,21 @@ do
             return
         end
 
-        if FXDodge.Until > tick() and FXDodge.Goal then
-            MoveTo(FXDodge.Goal, math.max(RJR:Speed() * 1.45, 375))
+        -- Không để FXDodge tự giật nhân vật bay ra xa giữa lúc mình đang bấm xả chiêu sát người địch (trừ khi máu đã xuống <= 55%)
+        local myHPFrac = myHum.MaxHealth > 0 and (myHum.Health / myHum.MaxHealth) or 1
+        if FXDodge.Until > tick() and FXDodge.Goal and (not SkillHolding or myHPFrac <= 0.55) then
+            MoveTo(FXDodge.Goal, math.max(RJR:Speed() * 1.45, 380))
             return
         end
 
         local offsetVec, isCastingSnap, isHurtEvade = RandomOffset()
         local baseSpd = RJR:Speed()
         local flatSpd = targetVel and Vector3.new(targetVel.X, 0, targetVel.Z).Magnitude or 0
-        local chaseSpd = flatSpd > 95 and math.min(flatSpd + 115, 360) or baseSpd
+        local chaseSpd = flatSpd > 95 and math.min(flatSpd + 115, 365) or math.max(baseSpd, 338)
         if isHurtEvade then
-            chaseSpd = math.max(chaseSpd, 355)
+            chaseSpd = math.max(chaseSpd, 365)
         elseif isCastingSnap then
-            chaseSpd = math.max(chaseSpd, 338)
+            chaseSpd = math.max(chaseSpd, 355)
         end
 
         local standPos = predictedPos + offsetVec
@@ -6005,7 +6152,9 @@ do
         if not title or not cd then return false end
         local white = title.TextColor3 == SKILL_COLOR_WHITE
         local cdSize = cd.Size
-        local empty = cdSize == SKILL_CD_EMPTY_A or cdSize == SKILL_CD_EMPTY_B
+        local empty = (cdSize.X.Scale <= 0.01 and cdSize.X.Offset <= 1)
+            or cdSize == SKILL_CD_EMPTY_A
+            or cdSize == SKILL_CD_EMPTY_B
         return white and empty
     end
 
@@ -6160,16 +6309,17 @@ do
         UpdatePredictedSkillAim(root)
         InstallAimHooks(tool)
 
-        -- Với chiêu cận chiến (Melee / Sword), kích hoạt ép sát 3.5 studs trước tối đa 0.10s để nhân vật kịp áp sát người địch rồi mới bấm phím (chống vung chiêu vào khoảng không)
+        -- Với chiêu cận chiến (Melee / Sword), lao thẳng từ quỹ đạo né trên cao xuống sát người địch (<= 11 studs) rồi mới bấm phím để 100% chiêu ăn trọn sát thương
         if weaponTip == "Melee" or weaponTip == "Sword" then
             local myRoot = GetHRP(LocalPlayer)
             local initDist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
-            if initDist > 15 and initDist <= 62 then
+            if initDist > 11 and initDist <= 95 then
                 SkillHolding = true
+                LastSkillCastTime = tick()
                 local snapTries = 0
-                while snapTries < 4 and root.Parent do
+                while snapTries < 7 and root.Parent do
                     local curMy = GetHRP(LocalPlayer)
-                    if not curMy or (root.Position - curMy.Position).Magnitude <= 15 then
+                    if not curMy or (root.Position - curMy.Position).Magnitude <= 11 then
                         break
                     end
                     UpdatePredictedSkillAim(root)
@@ -6180,15 +6330,15 @@ do
         end
 
         local ok = SendSkillKey(key, hold, root)
-        -- Giữ khóa vũ khí & nhường 0.11s sau khi nhả phím để server thực thi trọn hitbox chiêu hiện tại trước khi bấm phím chiêu kế tiếp hoặc đổi vũ khí
-        LockWeapon("skill-post", 0.18)
-        local settleEnd = tick() + 0.11
+        -- Giữ khóa vũ khí & nhường 0.10s sau khi nhả phím để server thực thi trọn hitbox chiêu hiện tại trước khi bấm phím chiêu kế tiếp
+        LockWeapon("skill-post", 0.16)
+        local settleEnd = tick() + 0.10
         while tick() < settleEnd do
             if not Settings.AutoBounty or FleeActive or HopActive() then break end
             if root and root.Parent then
                 UpdatePredictedSkillAim(root)
             end
-            task.wait(0.03)
+            task.wait(0.025)
         end
         task.delay(0.25, function()
             if SkillCastToken == token and not CurrentTargetRoot then
@@ -6203,7 +6353,8 @@ do
         Order = { "Melee", "Sword", "Blox Fruit", "Gun" },
         RangedOrder = { "Blox Fruit", "Gun" },
         Index = 0,
-        RangedIndex = 0
+        RangedIndex = 0,
+        PrepRetryAt = setmetatable({}, { __mode = "k" })
     }
 
     local function GetWeaponMaxRange(weaponTip)
@@ -6245,16 +6396,23 @@ do
                 local tool = FindWeaponTool(weaponTip)
                 if tool and #SkillList(weaponTip, tool) > 0 then
                     local ready = CollectReadySkills(weaponTip, tool)
+                    if ready == "prep" and tick() < (SkillRotation.PrepRetryAt[tool] or 0) then
+                        ready = nil
+                    end
                     if ready == "prep" or (type(ready) == "table" and #ready > 0) then
-                        LockWeapon("skill-prep", 0.22)
+                        LockWeapon("skill-prep", 0.36)
                         if EquipTool(tool) then
                             local tries = 0
-                            while ready == "prep" and tries < 3 do
+                            while ready == "prep" and tries < 9 do
                                 task.wait(0.03)
                                 ready = CollectReadySkills(weaponTip, tool)
                                 tries += 1
                             end
-                            if type(ready) == "table" and #ready > 0 then
+                            if ready == "prep" then
+                                -- Chống kẹt vòng lặp rút-cất liên tục nếu vũ khí mới chưa mở khóa chiêu nào
+                                SkillRotation.PrepRetryAt[tool] = tick() + 1.0
+                            elseif type(ready) == "table" and #ready > 0 then
+                                SkillRotation.PrepRetryAt[tool] = nil
                                 for _, key in ipairs(ready) do
                                     if not Settings.AutoBounty
                                         or FleeActive
@@ -6820,8 +6978,8 @@ do
         end
     end)
 
-    -- Giới hạn đúng tầm kiểm tra M1 thực tế của server Blox Fruits (25 studs) để không chém gió ngoài tầm gây tụt hạn ngạch hit trên server
-    local M1_RANGE = 25
+    -- Tầm RE/RegisterHit + Encrypted FastAttack hợp lệ trên server Blox Fruits (58 studs): cho phép bào máu & phá Ken từ quỹ đạo né trên cao 31-35 studs mà địch dưới đất đánh không tới
+    local M1_RANGE = 58
     local M1_RANGE_SQ = M1_RANGE * M1_RANGE
 
     local function IsAttackSuppressed()
