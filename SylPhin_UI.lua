@@ -2333,17 +2333,29 @@ function SylPhinUI.CreateWindow(first, second)
 	-- Device / lite-mode persistence
 	local devicePath = folder .. "/Device.json"
 	pcall(function()
-		if isfile and isfile(devicePath) then
-			local data = HttpService:JSONDecode(readfile(devicePath))
-			win.Lite = data.Lite == true
+		if type(devicePath) == "string" and devicePath ~= "" and type(isfile) == "function" and type(readfile) == "function" and isfile(devicePath) then
+			local raw = readfile(devicePath)
+			if type(raw) == "string" and raw ~= "" then
+				local data = HttpService:JSONDecode(raw)
+				if type(data) == "table" then
+					win.Lite = data.Lite == true
+				end
+			end
 		end
 	end)
 	Runtime.Lite = win.Lite
 
 	local function EnsureFolder()
 		pcall(function()
-			if isfolder and makefolder and not isfolder(folder) then
-				makefolder(folder)
+			if type(folder) == "string" and folder ~= "" and type(makefolder) == "function" then
+				local exists = false
+				if type(isfolder) == "function" then
+					local okF, resF = pcall(isfolder, folder)
+					exists = okF and resF == true
+				end
+				if not exists then
+					pcall(makefolder, folder)
+				end
 			end
 		end)
 	end
@@ -2355,7 +2367,7 @@ function SylPhinUI.CreateWindow(first, second)
 	end
 
 	--------------------------------------------------------------------------
-	-- ScreenGui
+	-- ScreenGui (built off-DOM first to avoid 1,500+ live iOS Metal layout passes)
 	--------------------------------------------------------------------------
 	local gui = Create("ScreenGui", {
 		Name = "SylPhinUI",
@@ -2365,50 +2377,62 @@ function SylPhinUI.CreateWindow(first, second)
 		DisplayOrder = tonumber(opts.DisplayOrder) or 50,
 		IgnoreGuiInset = false,
 	})
-	pcall(function()
-		if syn and syn.protect_gui then
-			syn.protect_gui(gui)
-		end
-	end)
-	local guiParent = nil
-	if type(gethui) == "function" then
-		local okHui, hui = pcall(gethui)
-		if okHui and typeof(hui) == "Instance" then
-			guiParent = hui
-		end
-	end
-	if not guiParent then
-		local okCg, cg = pcall(game.GetService, game, "CoreGui")
-		if okCg and cg and pcall(function() return cg.Name end) then
-			guiParent = cg
+	win.Gui = gui
+
+	local mounted = false
+	local function ClearOldSylPhinGuis(container)
+		if not container then return end
+		for _ = 1, 4 do
+			local okFind, old = pcall(container.FindFirstChild, container, "SylPhinUI")
+			if not okFind or not old or old == gui then break end
+			if not pcall(old.Destroy, old) then break end
 		end
 	end
-	if guiParent then
-		pcall(function()
-			for _, child in ipairs(guiParent:GetChildren()) do
-				if child:IsA("ScreenGui") and child.Name == "SylPhinUI" and child ~= gui then
-					child:Destroy()
-				end
-			end
-		end)
-		if not pcall(function() gui.Parent = guiParent end) or not gui.Parent then
-			guiParent = nil
-		end
-	end
-	if not guiParent or not gui.Parent then
-		local pg = (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")) or (LocalPlayer and LocalPlayer:WaitForChild("PlayerGui", 10))
-		if pg then
+
+	local function MountGui()
+		if mounted or win.Destroyed then return end
+		mounted = true
+		local isMobileDevice = (win.Device == "Mobile")
+		if not isMobileDevice then
 			pcall(function()
-				for _, child in ipairs(pg:GetChildren()) do
-					if child:IsA("ScreenGui") and child.Name == "SylPhinUI" and child ~= gui then
-						child:Destroy()
-					end
+				if type(syn) == "table" and type(syn.protect_gui) == "function" and type(gethui) ~= "function" then
+					syn.protect_gui(gui)
 				end
 			end)
-			gui.Parent = pg
+		end
+
+		local candidates = {}
+		if type(gethui) == "function" then
+			local okHui, hui = pcall(gethui)
+			if okHui and typeof(hui) == "Instance" then
+				candidates[#candidates + 1] = hui
+			end
+		end
+		if isMobileDevice then
+			local pg = (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+				or (LocalPlayer and LocalPlayer:WaitForChild("PlayerGui", 10))
+			if pg then candidates[#candidates + 1] = pg end
+			local okCg, cg = pcall(game.GetService, game, "CoreGui")
+			if okCg and cg then candidates[#candidates + 1] = cg end
+		else
+			local okCg, cg = pcall(game.GetService, game, "CoreGui")
+			if okCg and cg then candidates[#candidates + 1] = cg end
+			local pg = (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+				or (LocalPlayer and LocalPlayer:WaitForChild("PlayerGui", 10))
+			if pg then candidates[#candidates + 1] = pg end
+		end
+
+		for _, target in ipairs(candidates) do
+			ClearOldSylPhinGuis(target)
+			local okParent = pcall(function()
+				gui.Parent = target
+			end)
+			if okParent and gui.Parent == target then
+				break
+			end
 		end
 	end
-	win.Gui = gui
+	win._mount = MountGui
 
 	--------------------------------------------------------------------------
 	-- Main window shell
@@ -3638,6 +3662,7 @@ function SylPhinUI.CreateWindow(first, second)
 
 	local function SaveDevice()
 		pcall(function()
+			if type(writefile) ~= "function" or type(devicePath) ~= "string" or devicePath == "" then return end
 			EnsureFolder()
 			writefile(devicePath, HttpService:JSONEncode({ Lite = win.Lite }))
 		end)
@@ -4011,6 +4036,9 @@ function SylPhinUI.CreateWindow(first, second)
 	end
 
 	win.Save = Bind(win, function(name)
+		if type(writefile) ~= "function" then return false end
+		local path = ConfigPath(name)
+		if type(path) ~= "string" or path == "" then return false end
 		local data = {}
 		for flag, ctrl in pairs(win.Flags) do
 			if type(ctrl) == "table" and not rawget(ctrl, "NoSave") then
@@ -4022,18 +4050,22 @@ function SylPhinUI.CreateWindow(first, second)
 		end
 		local ok = pcall(function()
 			EnsureFolder()
-			writefile(ConfigPath(name), HttpService:JSONEncode(data))
+			writefile(path, HttpService:JSONEncode(data))
 		end)
 		return ok
 	end)
 
 	win.Load = Bind(win, function(name)
+		if type(isfile) ~= "function" or type(readfile) ~= "function" then return false end
 		local path = ConfigPath(name)
+		if type(path) ~= "string" or path == "" then return false end
 		local ok, data = pcall(function()
-			if isfile and not isfile(path) then
+			if not isfile(path) then
 				return nil
 			end
-			return HttpService:JSONDecode(readfile(path))
+			local raw = readfile(path)
+			if type(raw) ~= "string" or raw == "" then return nil end
+			return HttpService:JSONDecode(raw)
 		end)
 		if not ok or type(data) ~= "table" then
 			return false
@@ -4093,8 +4125,13 @@ function SylPhinUI.CreateWindow(first, second)
 	-- Boot
 	--------------------------------------------------------------------------
 	ApplyDevice()
-	uiScale.Scale = S.Scale * 0.94
-	Tween(uiScale, { Scale = S.Scale }, 0.25, nil, nil, "scale")
+	if not opts.DeferMount then
+		MountGui()
+		uiScale.Scale = S.Scale * 0.94
+		Tween(uiScale, { Scale = S.Scale }, 0.25, nil, nil, "scale")
+	else
+		uiScale.Scale = S.Scale
+	end
 
 	return win
 end
@@ -4541,6 +4578,7 @@ Window = Library.CreateWindow({
     Dictionary = VI_DICTIONARY,
     ToggleKey = Enum.KeyCode.LeftControl,
     Device = MOBILE and "Mobile" or "PC",
+    DeferMount = true,
     OnVisibleChanged = function(visible)
         if Window and Window.SetOrbVisible then
             Window.SetOrbVisible(orbWanted or not visible)
@@ -4875,6 +4913,7 @@ end
 ----------------------------------------------------------------------
 -- TAB 2: SKILLS
 ----------------------------------------------------------------------
+if MOBILE then task.wait() end
 local SkillsTab = Window:AddTab({ Name = "Skills", Desc = "Skill rotation and optional combo", Icon = "zap" })
 do
     local section = SkillsTab:AddSection({ Name = "Optional Skill Combo", Desc = "Up to 10 skills, in order", Icon = "list" })
@@ -4984,6 +5023,7 @@ end
 ----------------------------------------------------------------------
 -- TAB 3: SERVER
 ----------------------------------------------------------------------
+if MOBILE then task.wait() end
 local ServerTab = Window:AddTab({ Name = "Server", Desc = "Server hop, performance and ESP", Icon = "server" })
 do
     local section = ServerTab:AddSection({ Name = "Server Hop", Desc = "Where to go next", Icon = "globe" })
@@ -5307,6 +5347,7 @@ end
 ----------------------------------------------------------------------
 -- TAB 4: SYSTEM
 ----------------------------------------------------------------------
+if MOBILE then task.wait() end
 local islandAuto = Get("UI_IslandAuto") ~= false
 local SystemTab = Window:AddTab({ Name = "System", Desc = "Interface, config, webhook and credits", Icon = "settings" })
 do
@@ -5581,5 +5622,8 @@ else
 end
 UI.SetLanguage(currentLang, false)
 UI._refresh()
+if Window and Window._mount then
+    Window._mount()
+end
 
 return UI
